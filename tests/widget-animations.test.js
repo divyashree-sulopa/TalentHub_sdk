@@ -54,3 +54,32 @@ test('message look: readable links, Inter font, cards and number tiles', async (
   assert.match(html, /<span class="ai-card-tag is-accent">₹2\.5–3 LPA<\/span>/);
   assert.match(html, /<div class="ai-stat-value">3<\/div><div class="ai-stat-label">Active jobs<\/div>/);
 });
+
+test('reply formats: profile overview, review values, job details, skill pills and reply buttons', async () => {
+  const { parseMarkdown } = await import('../widget/src/markdown.js');
+  const { formatHirePoolReadResults } = await import('../backend/src/routes/chat.js');
+  const { formatCandidateProfileReview } = await import('../integrations/hirepool/candidate-profile-edit.js');
+  const profile = formatHirePoolReadResults([{ operationId: 'get_my_profile_api_v1_candidates_profile_get', data: {
+    first_name: 'Asha', job_title: 'Developer', years_of_experience: 1, months_of_experience: 3, preferred_job_types: ['full_time'], preferred_work_types: ['onsite'],
+    expected_salary_min: 600000, expected_salary_max: 900000, skills: ['Python', 'React'], profile_completion_percentage: 70,
+    education: [{ institution: 'PES', degree: 'B.E', start_date: '2022-12', end_date: '2026-06', grade: '9 CGPA' }]
+  } }]);
+  assert.match(profile, /"value":"1 yr 3 mo"/);
+  assert.match(profile, /"value":"₹6–9 LPA"/);
+  assert.match(profile, /Prefers On-site, Full-time/);
+  assert.match(profile, /```tags\n\["Python","React"\]/);
+  assert.match(profile, /"tags":\["Dec 2022 – Jun 2026","9 CGPA"\]/);
+  assert.match(profile, /```buttons/);
+  assert.doesNotMatch(profile, /full_time|onsite|INR 600,000|years 3 additional/);
+
+  const html = parseMarkdown(profile);
+  assert.match(html, /<span class="ai-card-tag">Python<\/span>/);
+  assert.match(html, /<button type="button" class="ai-quick-reply ai-inline-reply" data-prompt="Complete my profile">Complete my profile<\/button>/);
+
+  const review = formatCandidateProfileReview({ expected_salary_min: 600000, notice_period_days: 30 }, {});
+  assert.deepEqual(review.formattedReview.fields.map(f => `${f.label}=${f.value}`), ['Expected salary (min)=₹6 LPA', 'Notice period=30 days']);
+
+  const job = formatHirePoolReadResults([{ operationId: 'get_job_api_v1_jobs__job_id__get', data: { id: 'j1', title: 'Dev', company_name: 'Acme', salary_min: 400000, salary_max: 700000, job_type: 'full_time' } }], '', null, { role: 'candidate' });
+  assert.match(job, /₹4–7 LPA/);
+  assert.match(job, /\[View and apply\]\(http:\/\/localhost:5173\/candidate\/jobs\/j1\)/);
+});

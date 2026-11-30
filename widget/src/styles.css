@@ -2904,6 +2904,35 @@
 [data-theme="dark"] .ai-stat.is-accent .ai-stat-value { color: #d9f99d; }
 [data-theme="dark"] .ai-card-action { color: var(--ai-primary) !important; }
 
+/* An odd last number tile spans the row; reply buttons and skill pills inside messages. */
+.ai-stat:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.ai-inline-tags {
+  margin: 6px 0 4px;
+}
+
+.ai-inline-replies {
+  margin-top: 10px;
+}
+
+/* Only the latest reply keeps its buttons. */
+.ai-messages-list > .ai-message-row:not(:last-child) .ai-inline-replies {
+  display: none;
+}
+
+/* Review card: wide enough labels, values easy to read. */
+.ai-review-key {
+  width: 42%;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.ai-review-val {
+  line-height: 1.4;
+}
+
 /* Phones: the chat is a floating card (a gap on every side, the page dimmed behind it).
    It fits the part of the screen that is visible, so the keyboard and the browser's own
    bars never cover the message box. The round launcher hides while the chat is open. */

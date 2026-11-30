@@ -982,7 +982,7 @@ test('HirePool profile responses are concise and never echo raw profile JSON', a
   assert.match(response, /Local University/);
   assert.match(response, /Local Co/);
   assert.match(response, /85%/);
-  assert.match(response, /Missing required profile information: phone/);
+  assert.match(response, /Still missing:\*\* phone number/);
   assert.doesNotMatch(response, /PRIVATE FULL SUMMARY/);
   assert.doesNotMatch(response, /^\s*[{[]/);
   assert.doesNotMatch(finalizeHirePoolResponse('Here are your results: api_hirepool_local_development_action_1234567890123456 ' +
@@ -992,8 +992,8 @@ test('HirePool profile responses are concise and never echo raw profile JSON', a
     operationId: 'get_my_profile_api_v1_candidates_profile_get',
     data: { skills: [] }
   }]);
-  assert.match(sparse, /No education entries are listed/);
-  assert.match(sparse, /No work-experience entries are listed/);
+  assert.match(sparse, /No education added yet/);
+  assert.match(sparse, /No work experience added yet/);
   assert.doesNotMatch(sparse, /undefined|null/);
 });
 

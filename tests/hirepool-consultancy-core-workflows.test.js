@@ -606,7 +606,7 @@ test('Consultancy 8: Agency organisation profile view and edit respects role dis
   assert.match(formatted, /https:\/\/apexstaffing\.test/);
   assert.match(formatted, /2018/);
   assert.match(formatted, /142/);
-  assert.match(formatted, /verified/);
+  assert.match(formatted, /verified/i);
 
   // 2. Intent routing checks: Org Profile vs Bench Candidate vs Job
   assert.equal(isHirePoolOrgProfileEditRequest('Update our consultancy website to https://newapex.test'), true);
@@ -674,11 +674,11 @@ test('Consultancy 10: Submission tracking formats records cleanly, and interrupt
   ];
 
   const formatted = formatConsultancySubmissionsList(submissions);
-  assert.match(formatted, /Pooja Hegde for Senior Data Architect/);
+  assert.match(formatted, /Pooja Hegde → Senior Data Architect/);
   assert.match(formatted, /Bankcorp India/);
-  assert.match(formatted, /shortlisted/);
+  assert.match(formatted, /Shortlisted/);
   assert.match(formatted, /94%/);
-  assert.match(formatted, /offer_extended/);
+  assert.match(formatted, /Offer: Offer extended/);
 
   // 2. Draft Isolation test
   const session = {

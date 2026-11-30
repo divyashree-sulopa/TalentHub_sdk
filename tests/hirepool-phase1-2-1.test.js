@@ -796,9 +796,9 @@ test('Phase 1.2.1 A: matching response formatters omit Application status & Scre
       }
     }
   ]);
-  assert.match(profileFormatted, /2018-07\s*[-–]\s*2022-05/);
+  assert.match(profileFormatted, /Jul 2018 – May 2022/);
   assert.match(profileFormatted, /8\.7 CGPA/);
-  assert.match(profileFormatted, /2022-06\s*[-–]\s*Present/);
+  assert.match(profileFormatted, /Jun 2022 – Present/);
   assert.doesNotMatch(profileFormatted, /PRIVATE FULL SUMMARY NEVER LEAK/);
 });
 

@@ -95,6 +95,7 @@ function looksLikeSkillList(raw) {
   return known >= Math.ceil(tokens.length / 2);
 }
 import { handleOrgProfileEditTurn, getOrgOperationIds } from './org-profile-edit.js';
+import { formatSalaryRange } from './reply-blocks.js';
 
 export {
   HIREPOOL_PROFILE_SECTIONS,
@@ -1666,6 +1667,36 @@ export function mergeCandidateProfileUpdate(currentProfile = {}, requestedBody =
  * Format structured human-readable review summary with `current -> proposed` diff
  * for candidate profile PUT confirmation.
  */
+/** Short, plain labels for the review card. */
+const REVIEW_LABELS = Object.freeze({
+  first_name: 'First name',
+  last_name: 'Last name',
+  job_title: 'Job title',
+  current_location: 'Location',
+  phone: 'Phone',
+  years_of_experience: 'Experience (years)',
+  months_of_experience: 'Experience (months)',
+  expected_salary_min: 'Expected salary (min)',
+  expected_salary_max: 'Expected salary (max)',
+  salary_currency: 'Salary currency',
+  notice_period_days: 'Notice period',
+  is_open_to_work: 'Open to work',
+  linkedin_url: 'LinkedIn',
+  github_url: 'GitHub',
+  portfolio_url: 'Portfolio',
+  personal_website: 'Website'
+});
+
+/** Values as people read them: "₹6 LPA", "30 days", "Yes". */
+function reviewValue(key, value, body = {}, current = {}) {
+  if ((key === 'expected_salary_min' || key === 'expected_salary_max') && Number.isFinite(Number(value))) {
+    return formatSalaryRange(value, null, { currency: body.salary_currency || current?.salary_currency || 'INR' }) || String(value);
+  }
+  if (key === 'notice_period_days' && Number.isFinite(Number(value))) return `${Number(value)} days`;
+  if (key === 'is_open_to_work') return value === true || value === 'true' ? 'Yes' : 'No';
+  return String(value);
+}
+
 export function formatCandidateProfileReview(body, currentProfile = {}, nextSectionLabel = null, { notes = [] } = {}) {
   const fields = [];
   const lines = ['Here’s the update for your profile:'];
@@ -1757,9 +1788,9 @@ export function formatCandidateProfileReview(body, currentProfile = {}, nextSect
   ];
   for (const scalar of scalarFields) {
     if (Object.hasOwn(body, scalar) && body[scalar] !== undefined) {
-      const label = friendlyFieldLabel(scalar, { title: true });
+      const label = REVIEW_LABELS[scalar] || friendlyFieldLabel(scalar, { title: true });
       const prev = currentProfile?.[scalar];
-      const nextVal = body[scalar] === null ? '(cleared)' : String(body[scalar]);
+      const nextVal = body[scalar] === null ? '(cleared)' : reviewValue(scalar, body[scalar], body, currentProfile);
       const diffText = prev !== undefined && prev !== null && prev !== '' && String(prev) !== nextVal
         ? `${prev} -> ${nextVal}`
         : nextVal;

@@ -9,7 +9,7 @@
  */
 
 import { computeProfileGaps } from './app-welcome.js';
-import { statsBlock } from './reply-blocks.js';
+import { buttonsBlock, statsBlock } from './reply-blocks.js';
 
 export const HIREPOOL_PROFILE_OPERATIONS = Object.freeze({
   candidate: Object.freeze({ profile: 'get_my_profile_api_v1_candidates_profile_get' }),
@@ -159,6 +159,9 @@ export function formatCandidateDashboard({ profile = null, applications = null }
   out.push('', gaps.missing.length
     ? 'Want me to help you complete your profile, or find jobs that match you?'
     : 'Want me to find jobs that match your profile?');
+  out.push('', buttonsBlock(gaps.missing.length
+    ? ['Complete my profile', { label: 'Find matching jobs', prompt: 'Find matching jobs' }]
+    : [{ label: 'Find matching jobs', prompt: 'Find matching jobs' }, { label: 'Show my applications', prompt: 'Show my applications' }]));
   return out.join('\n');
 }
 

@@ -397,6 +397,16 @@ export class AssistantWidgetUI {
 
     // Link buttons ("View applications"): a page of the app the user is already in
     // opens right here instead of in a new tab.
+    // Buttons inside a reply ("Complete my profile"): tapping one sends it as the user's message.
+    this.messagesList?.addEventListener('click', event => {
+      const button = event.target?.closest?.('.ai-inline-reply');
+      if (!button || this.isGenerating) return;
+      const prompt = button.dataset.prompt;
+      if (!prompt) return;
+      button.closest('.ai-inline-replies')?.remove();
+      void this.sendMessage(prompt);
+    });
+
     this.messagesList?.addEventListener('click', event => {
       const link = event.target?.closest?.('a.ai-link-btn, a.ai-card-action');
       if (!link || typeof window === 'undefined') return;

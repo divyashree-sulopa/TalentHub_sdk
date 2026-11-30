@@ -58,6 +58,26 @@ function renderStats(items) {
   return tiles.length ? `<div class="ai-stats">${tiles.join('')}</div>` : '';
 }
 
+/** ```tags ["Python", "React"]``` — small pills (e.g. skills). */
+function renderTags(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const tags = items.slice(0, 40).map(item => (typeof item === 'string' ? item : item?.text)).filter(Boolean)
+    .map(label => `<span class="ai-card-tag">${esc(label, 60)}</span>`);
+  return tags.length ? `<div class="ai-card-tags ai-inline-tags">${tags.join('')}</div>` : '';
+}
+
+/** ```buttons ["Complete my profile", { "label": "Find jobs", "prompt": "Find matching jobs" }]``` — tap to send. */
+function renderButtons(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const buttons = items.slice(0, 4).map(item => {
+    const label = typeof item === 'string' ? item : item?.label;
+    const prompt = typeof item === 'string' ? item : (item?.prompt || item?.label);
+    if (!label || !prompt) return '';
+    return `<button type="button" class="ai-quick-reply ai-inline-reply" data-prompt="${esc(prompt, 120)}">${esc(label, 40)}</button>`;
+  }).filter(Boolean);
+  return buttons.length ? `<div class="ai-quick-replies ai-inline-replies">${buttons.join('')}</div>` : '';
+}
+
 export function parseMarkdown(text) {
   if (!text) return '';
 
@@ -66,11 +86,14 @@ export function parseMarkdown(text) {
 
   // Cards and number tiles (```cards / ```stats with JSON) become their own blocks.
   const blocks = [];
-  textWithoutAction = textWithoutAction.replace(/```(cards|stats)\s*\n([\s\S]*?)\n```/g, (match, kind, json) => {
+  textWithoutAction = textWithoutAction.replace(/```(cards|stats|tags|buttons)\s*\n([\s\S]*?)\n```/g, (match, kind, json) => {
     let html = '';
     try {
       const data = JSON.parse(json);
-      html = kind === 'cards' ? renderCards(data) : renderStats(data);
+      html = kind === 'cards' ? renderCards(data)
+        : kind === 'stats' ? renderStats(data)
+          : kind === 'tags' ? renderTags(data)
+            : renderButtons(data);
     } catch {
       html = '';
     }

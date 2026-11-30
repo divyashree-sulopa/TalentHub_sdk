@@ -88,7 +88,8 @@ import {
   scopeUserToSurface,
   surfaceAllowsGuestAccountActions
 } from '../surface.js';
-import { cardsBlock, formatSalaryRange, statsBlock } from '../../../integrations/hirepool/reply-blocks.js';
+import { buttonsBlock, cardsBlock, formatSalaryRange, statsBlock, tagsBlock } from '../../../integrations/hirepool/reply-blocks.js';
+import { formatDateSpan } from '../../../integrations/hirepool/profile-edit-shared.js';
 import {
   ensureHirePoolVisitorState,
   resetHirePoolVisitorForVerifiedUser,
@@ -335,88 +336,83 @@ function needsHostConfirmation(actionDefinition) {
   return actionDefinition.risk !== 'read' || actionDefinition.requiresConfirmation !== false;
 }
 
+/** "1 yr 3 mo", "2 yrs", "6 mo" */
+function formatExperienceShort(years, months) {
+  const y = Number.isFinite(years) ? Math.max(0, Math.floor(years)) : null;
+  const m = Number.isFinite(months) ? Math.max(0, Math.floor(months)) : 0;
+  if (y === null) return '';
+  const parts = [];
+  if (y > 0 || !m) parts.push(`${y} yr${y === 1 ? '' : 's'}`);
+  if (m > 0) parts.push(`${m} mo`);
+  return parts.join(' ');
+}
+
 function formatProfileRead(profile) {
+  const text = value => (typeof value === 'string' ? value.trim() : '');
   const lines = ['## Profile overview'];
-  const name = [profile.first_name, profile.last_name]
-    .filter(value => typeof value === 'string' && value.trim())
-    .join(' ');
-  if (name) lines.push(`- **Candidate:** ${name}`);
-  if (profile.job_title) lines.push(`- **Current title:** ${profile.job_title}`);
-  if (profile.current_location) lines.push(`- **Location:** ${profile.current_location}`);
-  if (Number.isFinite(profile.years_of_experience)) {
-    const experience = [profile.years_of_experience, 'years'];
-    if (Number.isFinite(profile.months_of_experience) && profile.months_of_experience > 0) {
-      experience.push(`${profile.months_of_experience} additional months`);
-    }
-    lines.push(`- **Experience:** ${experience.join(' ')}`);
-  }
-  if (typeof profile.is_open_to_work === 'boolean') {
-    lines.push(`- **Availability:** ${profile.is_open_to_work ? 'Open to work' : 'Not currently open to work'}`);
-  }
-  const preferredJobTypes = Array.isArray(profile.preferred_job_types)
-    ? profile.preferred_job_types.filter(Boolean)
-    : [];
-  const preferredWorkTypes = Array.isArray(profile.preferred_work_types)
-    ? profile.preferred_work_types.filter(Boolean)
-    : [];
-  if (preferredJobTypes.length || preferredWorkTypes.length) {
-    const prefs = [...preferredWorkTypes, ...preferredJobTypes].join(', ');
-    lines.push(`- **Preferences:** ${prefs}`);
-  }
-  if (Number.isFinite(profile.notice_period_days)) {
-    lines.push(`- **Notice period:** ${profile.notice_period_days} days`);
-  }
-  if (Number.isFinite(profile.expected_salary_min) || Number.isFinite(profile.expected_salary_max)) {
-    const currency = profile.salary_currency || 'INR';
-    const min = Number.isFinite(profile.expected_salary_min) ? Number(profile.expected_salary_min).toLocaleString() : '—';
-    const max = Number.isFinite(profile.expected_salary_max) ? Number(profile.expected_salary_max).toLocaleString() : '—';
-    lines.push(`- **Expected compensation:** ${currency} ${min} – ${max}`);
-  }
 
-  lines.push('', '## Skills');
+  // Key numbers first.
+  const experience = formatExperienceShort(profile.years_of_experience, profile.months_of_experience);
+  const salary = formatSalaryRange(profile.expected_salary_min, profile.expected_salary_max, {
+    currency: profile.salary_currency,
+    period: profile.salary_period || 'year'
+  });
+  const completion = Number.isFinite(profile.profile_completion_percentage)
+    ? Math.max(0, Math.min(100, Math.round(profile.profile_completion_percentage)))
+    : null;
+  const tiles = statsBlock([
+    completion !== null ? { label: 'Profile complete', value: `${completion}%`, accent: completion >= 100 } : null,
+    experience ? { label: 'Experience', value: experience } : null,
+    Number.isFinite(profile.notice_period_days) ? { label: 'Notice period', value: `${profile.notice_period_days} days` } : null,
+    salary ? { label: 'Expected salary', value: salary } : null
+  ].filter(Boolean));
+  if (tiles) lines.push('', tiles);
+
+  // Who and what.
+  const name = [profile.first_name, profile.last_name].map(text).filter(Boolean).join(' ');
+  const headline = [name ? `**${name}**` : '', text(profile.job_title), text(profile.current_location)].filter(Boolean).join(' · ');
+  if (headline) lines.push('', headline);
+  const prefs = [
+    ...(Array.isArray(profile.preferred_work_types) ? profile.preferred_work_types : []),
+    ...(Array.isArray(profile.preferred_job_types) ? profile.preferred_job_types : [])
+  ].filter(Boolean).map(humanizeHirePoolValue);
+  const status = [
+    typeof profile.is_open_to_work === 'boolean' ? (profile.is_open_to_work ? 'Open to work' : 'Not looking right now') : '',
+    prefs.length ? `Prefers ${prefs.join(', ')}` : ''
+  ].filter(Boolean).join(' · ');
+  if (status) lines.push(status);
+
+  // Skills as pills.
   const skills = Array.isArray(profile.skills)
-    ? profile.skills.filter(skill => typeof skill === 'string' && skill.trim())
+    ? profile.skills.map(skill => (typeof skill === 'string' ? skill : skill?.name)).map(text).filter(Boolean)
     : [];
-  lines.push(skills.length ? skills.map(skill => `- ${skill}`).join('\n') : 'No skills are listed in your profile.');
+  lines.push('', '### Skills', skills.length ? tagsBlock(skills) : 'No skills listed yet.');
 
-  lines.push('', '## Education and experience');
+  // Education and work experience as small cards.
   const education = Array.isArray(profile.education) ? profile.education : [];
-  const work = Array.isArray(profile.work_experience) ? profile.work_experience : [];
-  if (education.length) {
-    lines.push('**Education**');
-    lines.push(education.map(item => {
-      const details = [item.degree, item.field_of_study, item.institution]
-        .filter(value => typeof value === 'string' && value.trim());
-      const span = [item.start_date, item.end_date].filter(v => typeof v === 'string' && v.trim()).join(' – ');
-      const suffix = [span ? `(${span})` : null, item.grade ? `[${item.grade}]` : null].filter(Boolean).join(' ');
-      return details.length ? `- ${details.join(' — ')}${suffix ? ` ${suffix}` : ''}` : null;
-    }).filter(Boolean).join('\n') || '- No education details are available.');
-  } else {
-    lines.push('No education entries are listed.');
-  }
-  if (work.length) {
-    lines.push('**Work experience**');
-    lines.push(work.map(item => {
-      const details = [item.title, item.company]
-        .filter(value => typeof value === 'string' && value.trim());
-      const endLabel = item.is_current ? 'Present' : (item.end_date || '');
-      const span = [item.start_date, endLabel].filter(v => typeof v === 'string' && v.trim()).join(' – ');
-      return details.length ? `- ${details.join(' at ')}${item.location ? `, ${item.location}` : ''}${span ? ` (${span})` : ''}` : null;
-    }).filter(Boolean).join('\n') || '- No work-experience details are available.');
-  } else {
-    lines.push('No work-experience entries are listed.');
-  }
+  lines.push('', '### Education');
+  const eduCards = education.map(item => ({
+    title: [text(item.degree), text(item.field_of_study)].filter(Boolean).join(', ') || 'Education',
+    subtitle: text(item.institution),
+    tags: [formatDateSpan(item.start_date, item.end_date), text(item.grade)].filter(Boolean)
+  }));
+  lines.push(eduCards.length ? cardsBlock(eduCards) : 'No education added yet.');
 
-  lines.push('', '## Profile completion');
-  if (Number.isFinite(profile.profile_completion_percentage)) {
-    lines.push(`HirePool reports **${profile.profile_completion_percentage}%** completion.`);
-  } else {
-    lines.push('HirePool did not provide a profile-completion percentage.');
-  }
+  const work = Array.isArray(profile.work_experience) ? profile.work_experience : [];
+  lines.push('', '### Work experience');
+  const workCards = work.map(item => ({
+    title: text(item.title) || 'Role',
+    subtitle: [text(item.company), text(item.location)].filter(Boolean).join(' · '),
+    tags: [formatDateSpan(item.start_date, item.end_date, { current: Boolean(item.is_current) })].filter(Boolean),
+    note: text(item.description).slice(0, 160)
+  }));
+  lines.push(workCards.length ? cardsBlock(workCards) : 'No work experience added yet.');
+
+  // What is still missing, with a button to fix it.
   const requiredProfileFields = [
     ['first_name', 'first name'],
     ['last_name', 'last name'],
-    ['phone', 'phone'],
+    ['phone', 'phone number'],
     ['current_location', 'location'],
     ['job_title', 'current job title'],
     ['professional_summary', 'professional summary'],
@@ -430,8 +426,6 @@ function formatProfileRead(profile) {
         : typeof value !== 'string' || value.trim().length === 0;
     })
     .map(([, label]) => label);
-  // Required fields alone can be complete while skills, education, and
-  // experience are empty, so say what is still recommended and why.
   const recommended = [
     ['skills', 'skills'],
     ['education', 'education'],
@@ -439,13 +433,13 @@ function formatProfileRead(profile) {
   ]
     .filter(([field]) => !Array.isArray(profile[field]) || profile[field].length === 0)
     .map(([, label]) => label);
-  if (missing.length) {
-    lines.push(`Missing required profile information: ${missing.join(', ')}.`);
+  const stillMissing = [...missing, ...recommended];
+  if (stillMissing.length) {
+    lines.push('', `**Still missing:** ${stillMissing.join(', ').replace(/, ([^,]*)$/, ' and $1')}. A complete profile gets you better job matches.`);
+    lines.push('', buttonsBlock(['Complete my profile', { label: 'Find matching jobs', prompt: 'Find matching jobs' }]));
   } else {
-    lines.push('All required profile fields are filled in.');
-  }
-  if (recommended.length) {
-    lines.push(`Recommended next: add your ${recommended.join(', ').replace(/, ([^,]*)$/, ' and $1')}. These improve your job matches.`);
+    lines.push('', 'Your profile is complete. 🎉');
+    lines.push('', buttonsBlock([{ label: 'Find matching jobs', prompt: 'Find matching jobs' }, 'Edit my profile']));
   }
   return lines.join('\n');
 }
@@ -874,7 +868,7 @@ export function formatHirePoolReadResults(dynamicResults, requestText = '', subm
     result.operationId === HIREPOOL_JOB_DETAILS_OPERATION &&
     result.data && typeof result.data === 'object'
   );
-  if (jobResult) return formatJobDetails(jobResult.data);
+  if (jobResult) return formatJobDetails(jobResult.data, { role: authUser?.role || null });
 
   const matchingResult = dynamicResults.find(result =>
     result.operationId === HIREPOOL_MATCHING_OPERATION && Array.isArray(result.data)
@@ -1100,15 +1094,16 @@ export function formatCandidatesList(candidates) {
 }
 
 export function formatCompanyProfile(profile) {
-  const lines = ['## Company Profile Details'];
-  if (profile.company_name) lines.push(`- **Company Name:** ${profile.company_name}`);
+  const lines = [`## ${profile.company_name ? profile.company_name : 'Your company profile'}`];
   if (profile.industry) lines.push(`- **Industry:** ${profile.industry}`);
-  if (profile.company_size) lines.push(`- **Company Size:** ${profile.company_size}`);
+  if (profile.company_size) lines.push(`- **Company size:** ${profile.company_size} employees`);
   if (profile.headquarters_location) lines.push(`- **Headquarters:** ${profile.headquarters_location}`);
+  if (profile.company_website) lines.push(`- **Website:** ${profile.company_website}`);
   if (profile.primary_contact?.full_name) {
-    lines.push(`- **Primary Contact:** ${profile.primary_contact.full_name} (${profile.primary_contact.designation || 'Contact'})`);
+    lines.push(`- **Primary contact:** ${profile.primary_contact.full_name} (${profile.primary_contact.designation || 'Contact'})`);
   }
-  if (profile.company_description) lines.push('', profile.company_description.slice(0, 1000));
+  const about = profile.about_company || profile.company_description || profile.description;
+  if (typeof about === 'string' && about.trim()) lines.push('', '### About', about.trim().slice(0, 1000));
   return lines.join('\n');
 }
 
@@ -1116,27 +1111,25 @@ export function formatConsultancyProfile(profile) {
   if (profile === null || profile === undefined || profile.error) {
     return 'Could not retrieve your consultancy profile from HirePool at this time. Please try again.';
   }
-  const lines = ['## Consultancy Profile Details'];
-  if (profile.consultancy_name) lines.push(`- **Consultancy Name:** ${profile.consultancy_name}`);
-  if (profile.consultancy_type) lines.push(`- **Consultancy Type:** ${profile.consultancy_type}`);
+  const lines = [`## ${profile.consultancy_name ? profile.consultancy_name : 'Your agency profile'}`];
+  if (profile.consultancy_type) lines.push(`- **Agency type:** ${humanizeHirePoolValue(profile.consultancy_type)}`);
   const specs = Array.isArray(profile.industry_specialization)
     ? profile.industry_specialization.join(', ')
     : profile.industry_specialization;
-  if (specs) lines.push(`- **Industry Specialization:** ${specs}`);
-  if (profile.company_size) lines.push(`- **Company Size:** ${profile.company_size}`);
-  if (profile.headquarters_location) lines.push(`- **Headquarters Location:** ${profile.headquarters_location}`);
+  if (specs) lines.push(`- **Industries:** ${specs}`);
+  if (profile.company_size) lines.push(`- **Agency size:** ${profile.company_size} employees`);
+  if (profile.headquarters_location) lines.push(`- **Headquarters:** ${profile.headquarters_location}`);
   if (profile.website) lines.push(`- **Website:** ${profile.website}`);
-  if (profile.founding_year) lines.push(`- **Founding Year:** ${profile.founding_year}`);
+  if (profile.founding_year) lines.push(`- **Founded:** ${profile.founding_year}`);
   if (profile.candidate_pool_size !== undefined && profile.candidate_pool_size !== null) {
-    lines.push(`- **Candidate Pool Size:** ${profile.candidate_pool_size}`);
+    lines.push(`- **Candidate pool:** ${profile.candidate_pool_size}`);
   }
-  if (profile.verification_status) lines.push(`- **Verification Status:** ${profile.verification_status}`);
+  if (profile.verification_status) lines.push(`- **Verification:** ${humanizeHirePoolValue(profile.verification_status)}`);
   if (profile.primary_contact?.full_name) {
-    lines.push(`- **Primary Contact:** ${profile.primary_contact.full_name} (${profile.primary_contact.designation || 'Contact'})`);
+    lines.push(`- **Primary contact:** ${profile.primary_contact.full_name} (${profile.primary_contact.designation || 'Contact'})`);
   }
-  if (profile.about_company || profile.description) {
-    lines.push('', (profile.about_company || profile.description).slice(0, 1000));
-  }
+  const about = profile.about_company || profile.description;
+  if (typeof about === 'string' && about.trim()) lines.push('', '### About', about.trim().slice(0, 1000));
   return lines.join('\n');
 }
 
@@ -1164,20 +1157,23 @@ export function formatConsultancySubmissionsList(submissions) {
   if (!Array.isArray(submissions) || submissions.length === 0) {
     return 'No candidate submissions were found in HirePool for your agency account.';
   }
-  const lines = ['Here are your candidate submissions in HirePool:\n'];
-  for (const [index, sub] of submissions.slice(0, 20).entries()) {
-    const candName = sub.candidate_name || 'Candidate';
-    const jobTitle = sub.job_title || 'Role';
-    const status = sub.status || 'applied';
-    const score = sub.matching_score ? ` (Match: ${Math.round(sub.matching_score)}%)` : '';
-    const offer = sub.offer_status ? ` | Offer: ${sub.offer_status}` : '';
-    lines.push(`### ${index + 1}. ${candName} for ${jobTitle}`);
-    if (sub.company_name) lines.push(`- **Client:** ${sub.company_name}`);
-    lines.push(`- **Submission Status:** ${status}${score}${offer}`);
-    if (sub.created_at) lines.push(`- **Submitted At:** ${sub.created_at}`);
-    lines.push('');
-  }
-  return lines.join('\n');
+  const cards = submissions.slice(0, 20).map(sub => {
+    const submitted = sub.submitted_at || sub.created_at;
+    const date = submitted && !Number.isNaN(Date.parse(submitted))
+      ? new Date(submitted).toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' })
+      : '';
+    return {
+      title: `${sub.candidate_name || 'Candidate'} → ${sub.job_title || 'Role'}`,
+      subtitle: sub.company_name ? `Client: ${sub.company_name}` : '',
+      tags: [
+        { text: humanizeHirePoolValue(sub.status || 'applied'), accent: true },
+        sub.matching_score ? `${Math.round(sub.matching_score)}% match` : null,
+        sub.offer_status ? `Offer: ${humanizeHirePoolValue(sub.offer_status)}` : null
+      ].filter(Boolean),
+      note: date ? `Submitted ${date}` : ''
+    };
+  });
+  return [`**${submissions.length}** candidate submission${submissions.length === 1 ? '' : 's'}:`, '', cardsBlock(cards)].join('\n');
 }
 
 const INTERNAL_JOB_FIELD_BLOCKLIST = new Set([
@@ -1235,20 +1231,28 @@ export function formatGeneralReadResults(dynamicResults) {
   return lines.length > 0 ? lines.join('\n') : 'I retrieved the requested information from HirePool.';
 }
 
-function formatJobDetails(job) {
+function formatJobDetails(job, { role = null } = {}) {
   const lines = [`## ${job.title || 'Job details'}`];
-  if (job.company_name) lines.push(`- **Company:** ${job.company_name}`);
   const locations = Array.isArray(job.locations)
     ? job.locations.filter(value => typeof value === 'string' && value.trim())
     : [];
-  if (locations.length) lines.push(`- **Location:** ${locations.join(', ')}`);
-  if (job.job_type) lines.push(`- **Job type:** ${humanizeHirePoolValue(job.job_type)}`);
-  if (job.remote_type) lines.push(`- **Work type:** ${humanizeHirePoolValue(job.remote_type)}`);
-  if (job.status) lines.push(`- **Status:** ${humanizeHirePoolValue(job.status)}`);
-  if (job.application_deadline) lines.push(`- **Application deadline:** ${job.application_deadline}`);
+  const subtitle = [job.company_name, locations.join(', ')].filter(Boolean).join(' · ');
+  if (subtitle) lines.push(subtitle);
+  const salary = formatSalaryRange(job.salary_min, job.salary_max, { currency: job.salary_currency, period: job.pay_period });
+  const tags = [
+    job.remote_type ? humanizeHirePoolValue(job.remote_type) : null,
+    job.job_type || job.employment_type ? humanizeHirePoolValue(job.job_type || job.employment_type) : null,
+    job.experience_level ? `${humanizeHirePoolValue(job.experience_level)} level` : null,
+    salary || null,
+    job.status ? humanizeHirePoolValue(job.status) : null
+  ].filter(Boolean);
+  if (tags.length) lines.push('', tagsBlock(tags));
+  if (job.application_deadline) lines.push('', `**Apply by:** ${job.application_deadline}`);
   if (typeof job.description === 'string' && job.description.trim()) {
     lines.push('', job.description.trim().slice(0, 1800));
   }
+  const base = role === 'client' ? '/client/jobs/' : role === 'consultancy' ? '/consultancy/jobs/' : '/candidate/jobs/';
+  if (job.id) lines.push('', appPageButton(role === 'candidate' || !role ? 'View and apply' : 'Open job', `${base}${encodeURIComponent(job.id)}`));
   return lines.join('\n');
 }
 

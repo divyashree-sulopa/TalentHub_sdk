@@ -85,3 +85,18 @@ export function statsBlock(items) {
     .map(item => ({ label: clean(item.label, 60), value: clean(item.value, 20), ...(item.accent ? { accent: true } : {}) }));
   return list.length ? `\`\`\`stats\n${JSON.stringify(list)}\n\`\`\`` : '';
 }
+
+/** A ```tags block (small pills, e.g. skills), or '' when empty. */
+export function tagsBlock(items) {
+  const list = (Array.isArray(items) ? items : []).map(item => clean(item, 60)).filter(Boolean).slice(0, 40);
+  return list.length ? `\`\`\`tags\n${JSON.stringify(list)}\n\`\`\`` : '';
+}
+
+/** A ```buttons block: tapping one sends its prompt as the user's message. */
+export function buttonsBlock(items) {
+  const list = (Array.isArray(items) ? items : [])
+    .map(item => (typeof item === 'string' ? { label: clean(item, 40), prompt: clean(item, 120) } : { label: clean(item?.label, 40), prompt: clean(item?.prompt || item?.label, 120) }))
+    .filter(item => item.label && item.prompt)
+    .slice(0, 4);
+  return list.length ? `\`\`\`buttons\n${JSON.stringify(list)}\n\`\`\`` : '';
+}
