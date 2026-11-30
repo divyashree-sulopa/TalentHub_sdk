@@ -774,6 +774,202 @@ var AssistantSDKBundle = (() => {
     }
   };
 
+  // widget/src/moments.js
+  var RECHECK_MS = 2e3;
+  var MOBILE_QUERY2 = "(max-width: 640px)";
+  var MOMENT_SNOOZE_DAYS = 7;
+  function safeGet2(storage, key) {
+    try {
+      return storage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  function safeSet2(storage, key, value) {
+    try {
+      storage?.setItem(key, value);
+    } catch {
+    }
+  }
+  function isPhoneScreen(win = typeof window !== "undefined" ? window : null) {
+    return Boolean(win && typeof win.matchMedia === "function" && win.matchMedia(MOBILE_QUERY2).matches);
+  }
+  var snoozeKey = (scope, id) => `hirepool-assistant:moment:${scope}:${id}:snoozed-until`;
+  function isMomentSnoozed(scope, id, win = typeof window !== "undefined" ? window : null) {
+    const until = Number(safeGet2(win?.localStorage, snoozeKey(scope, id)) || 0);
+    return Number.isFinite(until) && until > Date.now();
+  }
+  function snoozeMoment(scope, id, win = typeof window !== "undefined" ? window : null) {
+    safeSet2(win?.localStorage, snoozeKey(scope, id), String(Date.now() + MOMENT_SNOOZE_DAYS * 24 * 60 * 60 * 1e3));
+  }
+  var todayKey = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  var dailyKey = (scope) => `hirepool-assistant:helpful-popup:${scope}`;
+  function usedDailyPopup(scope, win = typeof window !== "undefined" ? window : null) {
+    return safeGet2(win?.localStorage, dailyKey(scope)) === todayKey();
+  }
+  function markDailyPopup(scope, win = typeof window !== "undefined" ? window : null) {
+    safeSet2(win?.localStorage, dailyKey(scope), todayKey());
+  }
+  function isDashboardHomePath(pathname, role) {
+    const path = String(pathname || "/").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+    if (role === "client") return path === "/client" || path === "/client/dashboard";
+    if (role === "consultancy") return path === "/consultancy" || path === "/consultancy/dashboard";
+    if (role === "candidate") return path === "/candidate" || path === "/candidate/jobs" || path === "/candidate/dashboard";
+    return false;
+  }
+  var VisibleIdleTimer = class {
+    /**
+     * @param {{ win: Window, delayMs: number, onFire: () => void, isBlocked?: () => boolean }} options
+     */
+    constructor({ win, delayMs, onFire, isBlocked }) {
+      this.win = win;
+      this.doc = win?.document;
+      this.delayMs = Math.max(0, Number(delayMs) || 0);
+      this.remainingMs = this.delayMs;
+      this.wasBlocked = false;
+      this.onFire = onFire;
+      this.isBlocked = isBlocked;
+      this.timer = null;
+      this.stopped = false;
+      this.startedAt = 0;
+      this._onVisibility = () => this._handleVisibility();
+    }
+    start() {
+      if (!this.win || !this.doc) return false;
+      this.doc.addEventListener("visibilitychange", this._onVisibility);
+      if (this.doc.visibilityState !== "hidden") this._schedule(this.remainingMs);
+      return true;
+    }
+    stop() {
+      this.stopped = true;
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.doc?.removeEventListener("visibilitychange", this._onVisibility);
+    }
+    _schedule(ms) {
+      if (this.stopped) return;
+      clearTimeout(this.timer);
+      this.startedAt = Date.now();
+      this.timer = setTimeout(() => this._fire(), ms);
+    }
+    _handleVisibility() {
+      if (this.stopped) return;
+      if (this.doc.visibilityState === "hidden") {
+        clearTimeout(this.timer);
+        this.timer = null;
+        this.remainingMs = Math.max(0, this.remainingMs - (Date.now() - this.startedAt));
+      } else {
+        this._schedule(this.remainingMs);
+      }
+    }
+    _fire() {
+      if (this.stopped) return;
+      if (this.isBlocked?.()) {
+        this.wasBlocked = true;
+        this.remainingMs = RECHECK_MS;
+        this._schedule(RECHECK_MS);
+        return;
+      }
+      if (this.wasBlocked) {
+        this.wasBlocked = false;
+        this.remainingMs = this.delayMs;
+        this._schedule(this.delayMs);
+        return;
+      }
+      if (isTypingInPage(this.doc)) {
+        this.remainingMs = RECHECK_MS;
+        this._schedule(RECHECK_MS);
+        return;
+      }
+      this.stop();
+      this.onFire?.();
+    }
+  };
+  function normalizePath2(path) {
+    const value = String(path || "/").split(/[?#]/)[0];
+    return value.length > 1 ? value.replace(/\/+$/, "") : value;
+  }
+  function pathMatches(path, patterns = []) {
+    const current = normalizePath2(path);
+    return patterns.some((pattern) => {
+      const p = normalizePath2(pattern);
+      return current === p || current.startsWith(`${p}/`);
+    });
+  }
+  var WebsiteMoments = class {
+    constructor({ win, config, canShow, show }) {
+      this.win = win;
+      this.doc = win?.document;
+      this.config = config || {};
+      this.canShow = canShow;
+      this.show = show;
+      this.timer = null;
+      this.lastPath = null;
+      this.startedAt = Date.now();
+      this._poll = null;
+      this._onMouseOut = (event) => this._handleMouseOut(event);
+    }
+    start() {
+      if (!this.win || !this.doc) return false;
+      this._checkPath();
+      this._poll = this.win.setInterval(() => this._checkPath(), 1e3);
+      if (this.config.exitIntent && !isPhoneScreen(this.win)) {
+        this.doc.addEventListener("mouseout", this._onMouseOut);
+      }
+      return true;
+    }
+    stop() {
+      this.timer?.stop();
+      this.timer = null;
+      if (this._poll) this.win.clearInterval(this._poll);
+      this._poll = null;
+      this.doc?.removeEventListener("mouseout", this._onMouseOut);
+    }
+    _sessionKey(id) {
+      return `hirepool-assistant:moment:web:${id}:shown`;
+    }
+    _available(moment) {
+      if (!moment?.id || !moment.text) return false;
+      if (safeGet2(this.win.sessionStorage, this._sessionKey(moment.id)) === "1") return false;
+      return !isMomentSnoozed("web", moment.id, this.win);
+    }
+    _markShown(moment) {
+      safeSet2(this.win.sessionStorage, this._sessionKey(moment.id), "1");
+    }
+    _checkPath() {
+      const path = this.win.location?.pathname || "/";
+      if (path === this.lastPath) return;
+      this.lastPath = path;
+      this.timer?.stop();
+      this.timer = null;
+      if (safeGet2(this.win.sessionStorage, "hirepool-assistant:moment:web:page-shown") === "1") return;
+      const moment = (this.config.pages || []).find((item) => pathMatches(path, item.paths) && this._available(item));
+      if (!moment) return;
+      this.timer = new VisibleIdleTimer({
+        win: this.win,
+        delayMs: moment.delayMs ?? 15e3,
+        isBlocked: () => !this.canShow?.(),
+        onFire: () => {
+          if (!pathMatches(this.win.location?.pathname, moment.paths)) return;
+          this._markShown(moment);
+          safeSet2(this.win.sessionStorage, "hirepool-assistant:moment:web:page-shown", "1");
+          this.show?.(moment);
+        }
+      });
+      this.timer.start();
+    }
+    _handleMouseOut(event) {
+      const exit = this.config.exitIntent;
+      if (!exit || event.relatedTarget || event.toElement) return;
+      if (typeof event.clientY === "number" && event.clientY > 0) return;
+      if ((Date.now() - this.startedAt) / 1e3 < (exit.minSeconds ?? 10)) return;
+      if (!this._available(exit) || !this.canShow?.()) return;
+      this._markShown(exit);
+      this.doc.removeEventListener("mouseout", this._onMouseOut);
+      this.show?.(exit);
+    }
+  };
+
   // widget/src/idle-nudge.js
   var IdleNudgeController = class {
     /**
@@ -3231,14 +3427,47 @@ var AssistantSDKBundle = (() => {
         this.attachBtn.setAttribute("aria-label", this.attachBtn.title);
       }
       this.body = panel.querySelector(".ai-body");
+      const backdrop = document.createElement("div");
+      backdrop.className = "ai-backdrop";
+      backdrop.setAttribute("aria-hidden", "true");
+      this.backdrop = backdrop;
+      container.appendChild(backdrop);
       container.appendChild(panel);
       container.appendChild(launcherBtn);
       this.shadowRoot.appendChild(container);
+    }
+    /**
+     * Phones: keep the chat inside the part of the screen that is actually visible, so the
+     * keyboard and the browser's own bars never cover the message box.
+     */
+    _syncVisibleViewport() {
+      if (typeof window === "undefined" || !this.container) return;
+      const vv = window.visualViewport;
+      const height = vv ? vv.height : window.innerHeight;
+      const top = vv ? vv.offsetTop : 0;
+      this.container.style.setProperty("--ai-vv-height", `${Math.round(height)}px`);
+      this.container.style.setProperty("--ai-vv-top", `${Math.round(top)}px`);
+    }
+    _watchVisibleViewport(on) {
+      if (typeof window === "undefined") return;
+      if (!this._onViewportChange) {
+        this._onViewportChange = () => {
+          this._syncVisibleViewport();
+          if (this.isOpen) this._scrollToBottom?.();
+        };
+      }
+      const vv = window.visualViewport;
+      const method = on ? "addEventListener" : "removeEventListener";
+      vv?.[method]("resize", this._onViewportChange);
+      vv?.[method]("scroll", this._onViewportChange);
+      window[method]("resize", this._onViewportChange);
+      if (on) this._syncVisibleViewport();
     }
     _attachEvents() {
       this.launcherBtn.addEventListener("click", () => {
         this.toggle();
       });
+      this.backdrop?.addEventListener("click", () => this.close());
       this.messagesList?.addEventListener("click", (event) => {
         const link = event.target?.closest?.("a.ai-link-btn");
         if (!link || typeof window === "undefined") return;
@@ -3578,6 +3807,7 @@ var AssistantSDKBundle = (() => {
       this._hideTeaser();
       this.container.classList.add("is-open");
       this.launcherBtn.setAttribute("aria-expanded", "true");
+      this._watchVisibleViewport(true);
       this._maybeShowWebsiteWelcome();
       if (this.options?.surface === "app" && !this.messages.some((m) => m.role === "user")) {
         this._idleNudge?.onAssistantMessage("welcome");
@@ -3592,8 +3822,10 @@ var AssistantSDKBundle = (() => {
     close() {
       if (!this.isOpen) return;
       this.isOpen = false;
+      this._lastClosedAt = Date.now();
       this.container.classList.remove("is-open");
       this.launcherBtn.setAttribute("aria-expanded", "false");
+      this._watchVisibleViewport(false);
       this._persistState();
       this.events.emit("close");
       if (this._autoOpened && !this.messages.some((m) => m.role === "user")) {
@@ -3789,6 +4021,17 @@ var AssistantSDKBundle = (() => {
     }
     _setupAutoOpen() {
       const config = this.options?.behavior?.autoOpen;
+      if (this.options?.surface === "website" && typeof window !== "undefined" && this.options?.behavior?.moments) {
+        this._websiteMoments?.stop();
+        this._websiteMoments = new WebsiteMoments({
+          win: window,
+          config: this.options.behavior.moments,
+          // Not right after the visitor closed the chat, and never on top of it or a conversation.
+          canShow: () => !this.isOpen && !this._teaser && !this.messages.some((m) => m.role === "user") && Date.now() - (this._lastClosedAt || 0) > 6e4,
+          show: (moment) => this._showMomentTeaser(moment, "web")
+        });
+        this._websiteMoments.start();
+      }
       if (this.options?.surface !== "website" || !config?.enabled || typeof window === "undefined") return;
       this._autoOpenController = new AutoOpenController({
         config,
@@ -4427,6 +4670,138 @@ Still missing: ${result.missing.join(", ")}. Say **complete my profile** to fill
     _hideTeaser() {
       if (this._teaser?.parentNode) this._teaser.parentNode.removeChild(this._teaser);
       this._teaser = null;
+    }
+    /** Run a helpful moment's action: send its prompt, open the profile form, or pick resumes. */
+    _runMomentAction(action) {
+      if (!action) return;
+      if (!this.isOpen) this.open({ source: "moment" });
+      if (action.kind === "profile-form" && this._profileFormHandlers) {
+        void this.showProfileForm("missing");
+      } else if (action.kind === "upload" && this.fileInput && this.attachBtn && !this.attachBtn.disabled) {
+        this.fileInput.click();
+      } else if (action.prompt && !this.isGenerating) {
+        this._clearRoleCards?.();
+        this._clearQuickReplies();
+        void this.sendMessage(action.prompt);
+      }
+    }
+    /**
+     * A helpful moment as a small bubble next to the launcher (website, and dashboards on phones).
+     * Tapping it runs the moment's action; closing it keeps that moment quiet for 7 days.
+     */
+    _showMomentTeaser(moment, scope) {
+      if (!moment?.text || this.isOpen || !this.container) return false;
+      this._hideTeaser();
+      const teaser = document.createElement("div");
+      teaser.className = "ai-teaser ai-moment-teaser";
+      teaser.setAttribute("role", "status");
+      teaser.setAttribute("aria-live", "polite");
+      const plain = String(moment.text).replace(/\*\*/g, "");
+      teaser.innerHTML = `
+      <div class="ai-moment-body">
+        <button type="button" class="ai-teaser-text">${escapeHtml(plain)}</button>
+        ${moment.action?.label ? `<button type="button" class="ai-moment-action">${escapeHtml(moment.action.label)}</button>` : ""}
+      </div>
+      <button type="button" class="ai-teaser-close" aria-label="Dismiss">${ICONS.launcherClose}</button>
+    `;
+      const run = () => {
+        this._hideTeaser();
+        this.events.emit("moment:accepted", { id: moment.id, scope });
+        if (moment.action) this._runMomentAction(moment.action);
+        else this.open({ source: "moment" });
+      };
+      teaser.querySelector(".ai-teaser-text").addEventListener("click", run);
+      teaser.querySelector(".ai-moment-action")?.addEventListener("click", run);
+      teaser.querySelector(".ai-teaser-close").addEventListener("click", () => {
+        this._hideTeaser();
+        snoozeMoment(scope, moment.id);
+        this.events.emit("moment:dismissed", { id: moment.id, scope });
+      });
+      this.container.appendChild(teaser);
+      this._teaser = teaser;
+      this.events.emit("moment:shown", { id: moment.id, scope, how: "bubble" });
+      return true;
+    }
+    /**
+     * Dashboard: a helpful moment as a short message with its action button. Opens the chat
+     * (desktop) without moving keyboard focus. "Not now", or closing the chat without using
+     * it, keeps that moment quiet for 7 days.
+     */
+    showAppMoment(moment, scope) {
+      if (!moment?.text || !this.messagesList) return false;
+      this.messagesList.querySelectorAll(".ai-moment-row").forEach((el) => el.remove());
+      const row = document.createElement("div");
+      row.className = "ai-message-row assistant ai-nudge-row ai-moment-row";
+      const bubble = document.createElement("div");
+      bubble.className = "ai-bubble ai-nudge";
+      bubble.innerHTML = `
+      <div class="ai-nudge-text">${parseMarkdown(moment.text)}</div>
+      <div class="ai-action-controls">
+        ${moment.action?.label ? `<button type="button" class="ai-btn-action-confirm ai-moment-accept">${escapeHtml(moment.action.label)}</button>` : ""}
+        <button type="button" class="ai-btn-action-cancel ai-moment-later">Not now</button>
+      </div>
+    `;
+      let settled = false;
+      const finish = () => {
+        settled = true;
+        row.remove();
+      };
+      bubble.querySelector(".ai-moment-accept")?.addEventListener("click", () => {
+        finish();
+        this.events.emit("moment:accepted", { id: moment.id, scope });
+        this._runMomentAction(moment.action);
+      });
+      bubble.querySelector(".ai-moment-later").addEventListener("click", () => {
+        finish();
+        snoozeMoment(scope, moment.id);
+        this.events.emit("moment:dismissed", { id: moment.id, scope });
+      });
+      row.appendChild(bubble);
+      this.messagesList.appendChild(row);
+      if (!this.isOpen) this.open({ focus: false, source: "auto" });
+      this._scrollToBottom();
+      const onClose = () => {
+        this.events.off?.("close", onClose);
+        if (!settled && row.isConnected) {
+          snoozeMoment(scope, moment.id);
+          row.remove();
+          this.events.emit("moment:dismissed", { id: moment.id, scope });
+        }
+      };
+      this.events.on?.("close", onClose);
+      this.events.emit("moment:shown", { id: moment.id, scope, how: "panel" });
+      return true;
+    }
+    /**
+     * Dashboard popups after the user has spent `delayMs` on the right page (visible time,
+     * not while typing). With a moment: its message (desktop) or bubble (phones). Without:
+     * the chat opens (desktop) or the greeting bubble shows (phones).
+     * Returns false when nothing was scheduled.
+     */
+    scheduleAppPopup({ delayMs = 3e4, moment = null, momentScope = "app", teaser = "Hi! \u{1F44B} Need help with your dashboard?", isBlocked, onShown } = {}) {
+      if (typeof window === "undefined") return false;
+      if (moment && isMomentSnoozed(momentScope, moment.id)) return false;
+      this._appPopupTimer?.stop();
+      this._appPopupTimer = new VisibleIdleTimer({
+        win: window,
+        delayMs,
+        isBlocked: () => Boolean(isBlocked?.()),
+        onFire: () => {
+          if (this.isOpen || this.messages.some((m) => m.role === "user")) return;
+          let shown;
+          if (moment) {
+            shown = isPhoneScreen() ? this._showMomentTeaser(moment, momentScope) : this.showAppMoment(moment, momentScope);
+          } else if (isPhoneScreen()) {
+            this._showTeaser(teaser);
+            shown = true;
+          } else {
+            this.open({ focus: false, source: "auto" });
+            shown = true;
+          }
+          if (shown) onShown?.(moment ? "moment" : "popup");
+        }
+      });
+      return this._appPopupTimer.start();
     }
     toggle() {
       if (this.isOpen) {
@@ -8500,27 +8875,9 @@ ${tag}` : tag;
   }
 }
 
-/* Mobile & Small Screen Adaptability */
-@media (max-width: 640px) {
-  .ai-panel {
-    width: 100vw !important;
-    height: 100% !important;
-    max-width: 100vw !important;
-    max-height: 100vh !important;
-    top: 0 !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: 0 !important;
-    border-radius: 0 !important;
-    position: fixed !important;
-  }
-
-  .pos-bottom-right, .pos-bottom-left, .pos-top-right, .pos-top-left {
-    bottom: 16px;
-    right: 16px;
-    left: auto;
-    top: auto;
-  }
+/* Backdrop behind the chat (phones only) */
+.ai-backdrop {
+  display: none;
 }
 
 @media (max-width: 480px) {
@@ -10242,6 +10599,140 @@ ${tag}` : tag;
 .ai-link-btn:focus-visible {
   background: var(--ai-primary-hover);
 }
+
+/* Helpful moment bubble: the message plus one action button. */
+.ai-moment-teaser {
+  max-width: min(280px, calc(100vw - 40px));
+}
+
+.ai-moment-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-moment-action {
+  all: unset;
+  background: var(--ai-primary);
+  border-radius: 999px;
+  color: var(--ai-primary-contrast);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 14px;
+}
+
+.ai-moment-action:hover,
+.ai-moment-action:focus-visible {
+  background: var(--ai-primary-hover);
+  outline: none;
+}
+
+/* Phones: the chat is a floating card (a gap on every side, the page dimmed behind it).
+   It fits the part of the screen that is visible, so the keyboard and the browser's own
+   bars never cover the message box. The round launcher hides while the chat is open. */
+@media (max-width: 640px) {
+  .pos-bottom-right, .pos-bottom-left, .pos-top-right, .pos-top-left {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    left: auto;
+    top: auto;
+  }
+
+  .ai-widget-container.is-open .ai-backdrop {
+    display: block;
+    pointer-events: auto;
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 7, 18, 0.45);
+    animation: ai-backdrop-in 0.2s ease;
+    touch-action: none;
+  }
+
+  .ai-panel,
+  .pos-bottom-right .ai-panel,
+  .pos-bottom-left .ai-panel,
+  .pos-top-right .ai-panel,
+  .pos-top-left .ai-panel {
+    --ai-gap-top: max(16px, calc(env(safe-area-inset-top, 0px) + 10px));
+    --ai-gap-bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+    position: fixed;
+    left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
+    right: max(12px, calc(env(safe-area-inset-right, 0px) + 8px));
+    top: calc(var(--ai-vv-top, 0px) + var(--ai-gap-top));
+    bottom: auto;
+    width: auto;
+    max-width: none;
+    height: calc(var(--ai-vv-height, 100dvh) - var(--ai-gap-top) - var(--ai-gap-bottom));
+    max-height: none;
+    border-radius: 18px;
+    transform-origin: bottom center;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  }
+
+  /* No round \u2715 over the chat: the header's \u2715 or a tap outside closes it. */
+  .ai-widget-container.is-open .ai-launcher-btn {
+    display: none;
+  }
+
+  /* Scrolling the chat never scrolls the page behind it. */
+  .ai-body {
+    overscroll-behavior: contain;
+  }
+
+  /* 16px stops iPhone from zooming in when the message box is tapped. */
+  .ai-textarea,
+  .ai-theme-hirepool .ai-textarea,
+  .ai-form-input {
+    font-size: 16px;
+  }
+
+  /* More room for the conversation. */
+  .ai-footer-note {
+    display: none;
+  }
+
+  .ai-header,
+  .ai-theme-hirepool .ai-header {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .ai-surface-website .ai-auth-bar {
+    padding: 0 12px 10px;
+  }
+
+  .ai-auth-btn {
+    height: 32px;
+    font-size: 12.5px;
+  }
+
+  .ai-quick-reply {
+    padding: 5px 11px;
+    font-size: 12.5px;
+  }
+
+  .ai-role-cards {
+    gap: 6px;
+  }
+
+  .ai-role-card {
+    padding: 8px 10px;
+    gap: 10px;
+  }
+
+  .ai-role-card-icon {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+@keyframes ai-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 `;
 
   // widget/src/hirepool-app-session.js
@@ -10979,7 +11470,9 @@ ${tag}` : tag;
         );
       }
       const firstVisitKey = `hirepool-assistant:dashboard-welcomed:${userKey}`;
-      const profilePopupKey = `hirepool-assistant:profile-popup:${userKey}`;
+      const popups = this.config.behavior?.appPopups || {};
+      const role = welcome.role || session.identity?.userType || null;
+      const dailyScope = `app:${userKey}`;
       let firstVisit = false;
       let profilePopup = false;
       const welcomeShown = Boolean(this.widgetUI.showAppWelcome?.(welcome));
@@ -10987,7 +11480,7 @@ ${tag}` : tag;
         const shown = welcomeShown || this.widgetUI.showProfileNudge?.(welcome.profileNudge, userKey);
         try {
           const snoozed = Number(localStorage.getItem(`hirepool-assistant:profile-nudge:${userKey}:snoozed-until`) || 0) > Date.now();
-          profilePopup = Boolean(shown) && !snoozed && sessionStorage.getItem(profilePopupKey) !== "1";
+          profilePopup = Boolean(shown) && !snoozed;
         } catch {
           profilePopup = false;
         }
@@ -10999,11 +11492,18 @@ ${tag}` : tag;
           firstVisit = false;
         }
       }
-      if (firstVisit || profilePopup) {
+      const report = (reason, how) => this.events.emit("dashboard-popup:opened", {
+        how,
+        role,
+        reason,
+        moment: welcome.moment?.id || null,
+        missing: welcome.profileNudge?.missing || []
+      });
+      if (firstVisit) {
         const autoOpen = this.config.behavior?.autoOpen || {};
         this.widgetUI.scheduleAutoOpen?.(
           {
-            delayMs: autoOpen.delayMs || 3e4,
+            delayMs: popups.firstVisitDelayMs || 15e3,
             mobile: autoOpen.mobile || "bubble",
             teaser: autoOpen.teaser || "Hi! \u{1F44B} Need help with your dashboard?",
             snoozeHours: autoOpen.snoozeHours ?? 24
@@ -11012,19 +11512,39 @@ ${tag}` : tag;
             isBlocked: () => this._isQuietPage(),
             onOpen: (how) => {
               try {
-                if (firstVisit) localStorage.setItem(firstVisitKey, "1");
-                if (profilePopup) sessionStorage.setItem(profilePopupKey, "1");
+                localStorage.setItem(firstVisitKey, "1");
+                markDailyPopup(dailyScope);
               } catch {
               }
-              this.events.emit("dashboard-popup:opened", {
-                how,
-                role: welcome.role || null,
-                reason: profilePopup ? "profile-incomplete" : "first-visit",
-                missing: welcome.profileNudge?.missing || []
-              });
+              report("first-visit", how);
             }
           }
         );
+      } else if (!usedDailyPopup(dailyScope)) {
+        const onHome = () => typeof window !== "undefined" && isDashboardHomePath(window.location.pathname, role) && !this._isQuietPage();
+        const moment = welcome.moment && typeof welcome.moment === "object" ? welcome.moment : null;
+        const scheduled = moment ? this.widgetUI.scheduleAppPopup?.({
+          delayMs: popups.momentDelayMs || 12e3,
+          moment,
+          momentScope: `app:${userKey}`,
+          isBlocked: () => !onHome(),
+          onShown: (how) => {
+            markDailyPopup(dailyScope);
+            report("moment", how);
+          }
+        }) : false;
+        if (!scheduled && profilePopup) {
+          const autoOpen = this.config.behavior?.autoOpen || {};
+          this.widgetUI.scheduleAppPopup?.({
+            delayMs: popups.profileReminderDelayMs || 3e4,
+            teaser: autoOpen.teaser || "Hi! \u{1F44B} Need help with your dashboard?",
+            isBlocked: () => !onHome(),
+            onShown: (how) => {
+              markDailyPopup(dailyScope);
+              report("profile-incomplete", how);
+            }
+          });
+        }
       }
       this.events.emit("welcome", { role: welcome.role || null });
     }

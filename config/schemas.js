@@ -31,6 +31,34 @@ export const AssistantConfigSchema = z.object({
     }).optional(),
     signupEnabled: z.boolean().optional(),
     firstVisitOpen: z.boolean().optional(),
+    // Website: "helpful moments" (a bubble on a page, and when about to leave).
+    moments: z.object({
+      pages: z.array(z.object({
+        id: z.string().min(1).max(40),
+        paths: z.array(z.string().max(200)).min(1).max(10),
+        delayMs: z.number().int().min(3000).max(120000).optional(),
+        text: z.string().min(1).max(200),
+        action: z.object({
+          label: z.string().min(1).max(40),
+          prompt: z.string().min(1).max(120)
+        }).optional()
+      })).max(10).optional(),
+      exitIntent: z.object({
+        id: z.string().min(1).max(40),
+        text: z.string().min(1).max(200),
+        minSeconds: z.number().int().min(0).max(600).optional(),
+        action: z.object({
+          label: z.string().min(1).max(40),
+          prompt: z.string().min(1).max(120)
+        }).optional()
+      }).optional()
+    }).optional(),
+    // Dashboard: timings for the first-visit popup, helpful moments and the profile reminder.
+    appPopups: z.object({
+      firstVisitDelayMs: z.number().int().min(1000).max(120000).optional(),
+      momentDelayMs: z.number().int().min(1000).max(120000).optional(),
+      profileReminderDelayMs: z.number().int().min(1000).max(120000).optional()
+    }).optional(),
     loginMode: z.enum(['redirect', 'popup', 'none']).optional(),
     appLoginUrl: z.string().url().max(500).optional(),
     welcome: z.object({

@@ -2,6 +2,13 @@ import { parseMarkdown, escapeHtml } from './markdown.js';
 import { getHirePoolGreetingForAuthState } from './hirepool-bridge.js';
 import { openHirePoolLogin } from './hirepool-login.js';
 import { AutoOpenController } from './auto-open.js';
+import {
+  VisibleIdleTimer,
+  WebsiteMoments,
+  isMomentSnoozed,
+  isPhoneScreen,
+  snoozeMoment
+} from './moments.js';
 import { IdleNudgeController, pickIdleNudge } from './idle-nudge.js';
 import { describeAssistantError } from './error-messages.js';
 import {
@@ -322,9 +329,45 @@ export class AssistantWidgetUI {
     }
     this.body = panel.querySelector('.ai-body');
 
+    // Phones: the chat is a floating card over a dimmed page; tapping the page closes it.
+    const backdrop = document.createElement('div');
+    backdrop.className = 'ai-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+    this.backdrop = backdrop;
+
+    container.appendChild(backdrop);
     container.appendChild(panel);
     container.appendChild(launcherBtn);
     this.shadowRoot.appendChild(container);
+  }
+
+  /**
+   * Phones: keep the chat inside the part of the screen that is actually visible, so the
+   * keyboard and the browser's own bars never cover the message box.
+   */
+  _syncVisibleViewport() {
+    if (typeof window === 'undefined' || !this.container) return;
+    const vv = window.visualViewport;
+    const height = vv ? vv.height : window.innerHeight;
+    const top = vv ? vv.offsetTop : 0;
+    this.container.style.setProperty('--ai-vv-height', `${Math.round(height)}px`);
+    this.container.style.setProperty('--ai-vv-top', `${Math.round(top)}px`);
+  }
+
+  _watchVisibleViewport(on) {
+    if (typeof window === 'undefined') return;
+    if (!this._onViewportChange) {
+      this._onViewportChange = () => {
+        this._syncVisibleViewport();
+        if (this.isOpen) this._scrollToBottom?.();
+      };
+    }
+    const vv = window.visualViewport;
+    const method = on ? 'addEventListener' : 'removeEventListener';
+    vv?.[method]('resize', this._onViewportChange);
+    vv?.[method]('scroll', this._onViewportChange);
+    window[method]('resize', this._onViewportChange);
+    if (on) this._syncVisibleViewport();
   }
 
   _attachEvents() {
@@ -332,6 +375,9 @@ export class AssistantWidgetUI {
     this.launcherBtn.addEventListener('click', () => {
       this.toggle();
     });
+
+    // Phones: tapping the dimmed page around the chat closes it.
+    this.backdrop?.addEventListener('click', () => this.close());
 
     // Link buttons ("View applications"): a page of the app the user is already in
     // opens right here instead of in a new tab.
@@ -728,6 +774,7 @@ export class AssistantWidgetUI {
     this._hideTeaser();
     this.container.classList.add('is-open');
     this.launcherBtn.setAttribute('aria-expanded', 'true');
+    this._watchVisibleViewport(true);
     this._maybeShowWebsiteWelcome();
     // Dashboard: the greeting is on screen; follow up if the user stays quiet.
     if (this.options?.surface === 'app' && !this.messages.some(m => m.role === 'user')) {
@@ -746,8 +793,10 @@ export class AssistantWidgetUI {
   close() {
     if (!this.isOpen) return;
     this.isOpen = false;
+    this._lastClosedAt = Date.now();
     this.container.classList.remove('is-open');
     this.launcherBtn.setAttribute('aria-expanded', 'false');
+    this._watchVisibleViewport(false);
     this._persistState();
     this.events.emit('close');
 
@@ -966,6 +1015,19 @@ export class AssistantWidgetUI {
 
   _setupAutoOpen() {
     const config = this.options?.behavior?.autoOpen;
+    if (this.options?.surface === 'website' && typeof window !== 'undefined' && this.options?.behavior?.moments) {
+      // Helpful moments: a bubble on Jobs / Enterprise / Partners, and when about to leave.
+      this._websiteMoments?.stop();
+      this._websiteMoments = new WebsiteMoments({
+        win: window,
+        config: this.options.behavior.moments,
+        // Not right after the visitor closed the chat, and never on top of it or a conversation.
+        canShow: () => !this.isOpen && !this._teaser && !this.messages.some(m => m.role === 'user') &&
+          Date.now() - (this._lastClosedAt || 0) > 60000,
+        show: moment => this._showMomentTeaser(moment, 'web')
+      });
+      this._websiteMoments.start();
+    }
     if (this.options?.surface !== 'website' || !config?.enabled || typeof window === 'undefined') return;
     this._autoOpenController = new AutoOpenController({
       config,
@@ -1650,6 +1712,144 @@ export class AssistantWidgetUI {
   _hideTeaser() {
     if (this._teaser?.parentNode) this._teaser.parentNode.removeChild(this._teaser);
     this._teaser = null;
+  }
+
+  /** Run a helpful moment's action: send its prompt, open the profile form, or pick resumes. */
+  _runMomentAction(action) {
+    if (!action) return;
+    if (!this.isOpen) this.open({ source: 'moment' });
+    if (action.kind === 'profile-form' && this._profileFormHandlers) {
+      void this.showProfileForm('missing');
+    } else if (action.kind === 'upload' && this.fileInput && this.attachBtn && !this.attachBtn.disabled) {
+      this.fileInput.click();
+    } else if (action.prompt && !this.isGenerating) {
+      this._clearRoleCards?.();
+      this._clearQuickReplies();
+      void this.sendMessage(action.prompt);
+    }
+  }
+
+  /**
+   * A helpful moment as a small bubble next to the launcher (website, and dashboards on phones).
+   * Tapping it runs the moment's action; closing it keeps that moment quiet for 7 days.
+   */
+  _showMomentTeaser(moment, scope) {
+    if (!moment?.text || this.isOpen || !this.container) return false;
+    this._hideTeaser();
+    const teaser = document.createElement('div');
+    teaser.className = 'ai-teaser ai-moment-teaser';
+    teaser.setAttribute('role', 'status');
+    teaser.setAttribute('aria-live', 'polite');
+    const plain = String(moment.text).replace(/\*\*/g, '');
+    teaser.innerHTML = `
+      <div class="ai-moment-body">
+        <button type="button" class="ai-teaser-text">${escapeHtml(plain)}</button>
+        ${moment.action?.label ? `<button type="button" class="ai-moment-action">${escapeHtml(moment.action.label)}</button>` : ''}
+      </div>
+      <button type="button" class="ai-teaser-close" aria-label="Dismiss">${ICONS.launcherClose}</button>
+    `;
+    const run = () => {
+      this._hideTeaser();
+      this.events.emit('moment:accepted', { id: moment.id, scope });
+      if (moment.action) this._runMomentAction(moment.action);
+      else this.open({ source: 'moment' });
+    };
+    teaser.querySelector('.ai-teaser-text').addEventListener('click', run);
+    teaser.querySelector('.ai-moment-action')?.addEventListener('click', run);
+    teaser.querySelector('.ai-teaser-close').addEventListener('click', () => {
+      this._hideTeaser();
+      snoozeMoment(scope, moment.id);
+      this.events.emit('moment:dismissed', { id: moment.id, scope });
+    });
+    this.container.appendChild(teaser);
+    this._teaser = teaser;
+    this.events.emit('moment:shown', { id: moment.id, scope, how: 'bubble' });
+    return true;
+  }
+
+  /**
+   * Dashboard: a helpful moment as a short message with its action button. Opens the chat
+   * (desktop) without moving keyboard focus. "Not now", or closing the chat without using
+   * it, keeps that moment quiet for 7 days.
+   */
+  showAppMoment(moment, scope) {
+    if (!moment?.text || !this.messagesList) return false;
+    this.messagesList.querySelectorAll('.ai-moment-row').forEach(el => el.remove());
+    const row = document.createElement('div');
+    row.className = 'ai-message-row assistant ai-nudge-row ai-moment-row';
+    const bubble = document.createElement('div');
+    bubble.className = 'ai-bubble ai-nudge';
+    bubble.innerHTML = `
+      <div class="ai-nudge-text">${parseMarkdown(moment.text)}</div>
+      <div class="ai-action-controls">
+        ${moment.action?.label ? `<button type="button" class="ai-btn-action-confirm ai-moment-accept">${escapeHtml(moment.action.label)}</button>` : ''}
+        <button type="button" class="ai-btn-action-cancel ai-moment-later">Not now</button>
+      </div>
+    `;
+    let settled = false;
+    const finish = () => {
+      settled = true;
+      row.remove();
+    };
+    bubble.querySelector('.ai-moment-accept')?.addEventListener('click', () => {
+      finish();
+      this.events.emit('moment:accepted', { id: moment.id, scope });
+      this._runMomentAction(moment.action);
+    });
+    bubble.querySelector('.ai-moment-later').addEventListener('click', () => {
+      finish();
+      snoozeMoment(scope, moment.id);
+      this.events.emit('moment:dismissed', { id: moment.id, scope });
+    });
+    row.appendChild(bubble);
+    this.messagesList.appendChild(row);
+    if (!this.isOpen) this.open({ focus: false, source: 'auto' });
+    this._scrollToBottom();
+    // Closed the chat without using it: that counts as "not now".
+    const onClose = () => {
+      this.events.off?.('close', onClose);
+      if (!settled && row.isConnected) {
+        snoozeMoment(scope, moment.id);
+        row.remove();
+        this.events.emit('moment:dismissed', { id: moment.id, scope });
+      }
+    };
+    this.events.on?.('close', onClose);
+    this.events.emit('moment:shown', { id: moment.id, scope, how: 'panel' });
+    return true;
+  }
+
+  /**
+   * Dashboard popups after the user has spent `delayMs` on the right page (visible time,
+   * not while typing). With a moment: its message (desktop) or bubble (phones). Without:
+   * the chat opens (desktop) or the greeting bubble shows (phones).
+   * Returns false when nothing was scheduled.
+   */
+  scheduleAppPopup({ delayMs = 30000, moment = null, momentScope = 'app', teaser = 'Hi! 👋 Need help with your dashboard?', isBlocked, onShown } = {}) {
+    if (typeof window === 'undefined') return false;
+    if (moment && isMomentSnoozed(momentScope, moment.id)) return false;
+    this._appPopupTimer?.stop();
+    this._appPopupTimer = new VisibleIdleTimer({
+      win: window,
+      delayMs,
+      isBlocked: () => Boolean(isBlocked?.()),
+      onFire: () => {
+        // Never on top of a chat the user is already in.
+        if (this.isOpen || this.messages.some(m => m.role === 'user')) return;
+        let shown;
+        if (moment) {
+          shown = isPhoneScreen() ? this._showMomentTeaser(moment, momentScope) : this.showAppMoment(moment, momentScope);
+        } else if (isPhoneScreen()) {
+          this._showTeaser(teaser);
+          shown = true;
+        } else {
+          this.open({ focus: false, source: 'auto' });
+          shown = true;
+        }
+        if (shown) onShown?.(moment ? 'moment' : 'popup');
+      }
+    });
+    return this._appPopupTimer.start();
   }
 
   toggle() {

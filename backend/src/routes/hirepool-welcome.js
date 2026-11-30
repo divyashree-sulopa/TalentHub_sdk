@@ -6,6 +6,7 @@ import { getAssistantActionRegistry } from '../../../connectors/bridge.js';
 import { ASSISTANT_SURFACES, resolveAssistantSurface } from '../surface.js';
 import { buildAppWelcome, computeProfileGaps } from '../../../integrations/hirepool/app-welcome.js';
 import { ENTRY_SECTIONS, buildEntryForm, buildEntryUpdate } from '../../../integrations/hirepool/profile-entry.js';
+import { buildAppMoment } from '../../../integrations/hirepool/app-moments.js';
 import { validateCandidateCreation } from '../dynamic-api/schemas/hirepool-schemas.js';
 import {
   buildProfileForm,
@@ -40,6 +41,26 @@ const PROFILE_OPERATIONS = Object.freeze({
 });
 
 const WELCOME_READ_TIMEOUT_MS = 6000;
+
+/** Extra reads for "helpful moments" (see integrations/hirepool/app-moments.js). */
+const MOMENT_OPERATIONS = Object.freeze({
+  candidate: { applications: 'get_my_applications_api_v1_applications_my_applications_get' },
+  client: { stats: 'get_dashboard_stats_api_v1_clients_dashboard_get' },
+  consultancy: { stats: 'get_dashboard_stats_api_v1_consultancies_dashboard_get' }
+});
+
+/** Like readOptional, but keeps list responses (arrays) too. */
+async function readOptionalList(registry, operationId, user, signal) {
+  if (!operationId) return null;
+  const action = findReadAction(registry, operationId);
+  if (!action) return null;
+  try {
+    const data = await executeDynamicApiRead(action, {}, user, { signal });
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
 
 function isVerifiedHirePoolPrincipal(user) {
   return (
@@ -112,12 +133,22 @@ export function createHirePoolWelcomeRouter() {
         { signal: controller.signal }
       );
       const ops = PROFILE_OPERATIONS[user.role] || {};
-      const [profile, userProfile] = await Promise.all([
+      const momentOps = MOMENT_OPERATIONS[user.role] || {};
+      const [profile, userProfile, stats, applications] = await Promise.all([
         readOptional(registry, ops.profile, user, controller.signal),
-        readOptional(registry, ops.userProfile, user, controller.signal)
+        readOptional(registry, ops.userProfile, user, controller.signal),
+        readOptional(registry, momentOps.stats, user, controller.signal),
+        readOptionalList(registry, momentOps.applications, user, controller.signal)
       ]);
+      const welcome = buildAppWelcome({ role: user.role, profile, userProfile, hour });
+      const moment = buildAppMoment(user.role, {
+        profile,
+        stats,
+        applications,
+        missing: welcome.profileProgress?.missing || []
+      });
       res.setHeader('Cache-Control', 'no-store');
-      return res.json({ role: user.role, ...buildAppWelcome({ role: user.role, profile, userProfile, hour }) });
+      return res.json({ role: user.role, ...welcome, moment });
     } catch (error) {
       logRequestError(error, req);
       // Fall back to a generic greeting rather than failing the widget.

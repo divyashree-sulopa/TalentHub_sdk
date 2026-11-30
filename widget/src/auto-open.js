@@ -57,7 +57,7 @@ export function shouldAutoOpen(config, env) {
   return true;
 }
 
-function isTypingInPage(doc) {
+export function isTypingInPage(doc) {
   const el = doc?.activeElement;
   if (!el || el === doc.body) return false;
   if (el.id === 'ai-assistant-plugin-root') return false;

@@ -74,7 +74,8 @@ const GENTLE_AFTER_QUESTION = Object.freeze([
 export const HIREPOOL_APP_IDLE_NUDGES = Object.freeze({
   enabled: true,
   delayMs: 30000,
-  maxConsecutive: 2,
+  // One follow-up is enough: people keep the dashboard open while they work.
+  maxConsecutive: 1,
   byRole: Object.freeze({
     candidate: Object.freeze({
       afterWelcome: Object.freeze([
@@ -175,6 +176,38 @@ export const HIREPOOL_SURFACE_CONFIG = Object.freeze({
       }),
       signupEnabled: true,
       loginMode: 'redirect',
+      // Helpful moments: a bubble when it is useful (never on top of an open chat or a conversation).
+      moments: Object.freeze({
+        pages: Object.freeze([
+          Object.freeze({
+            id: 'web_jobs',
+            paths: Object.freeze(['/jobs']),
+            delayMs: 20000,
+            text: 'Looking for something specific? Tell me the role and city, and I’ll find matching jobs.',
+            action: Object.freeze({ label: 'Find jobs', prompt: "I'm looking for a job" })
+          }),
+          Object.freeze({
+            id: 'web_hiring',
+            paths: Object.freeze(['/enterprise', '/pricing', '/companies']),
+            delayMs: 15000,
+            text: 'Hiring for a team? I can show you how HirePool works for companies.',
+            action: Object.freeze({ label: "I'm hiring", prompt: "I'm hiring for my company" })
+          }),
+          Object.freeze({
+            id: 'web_partners',
+            paths: Object.freeze(['/partners']),
+            delayMs: 15000,
+            text: 'Run a staffing agency? See how HirePool helps you place candidates faster.',
+            action: Object.freeze({ label: 'Tell me more', prompt: "I'm a staffing agency" })
+          })
+        ]),
+        exitIntent: Object.freeze({
+          id: 'web_exit',
+          minSeconds: 10,
+          text: 'Before you go: want to create your free HirePool account? It takes 2 minutes.',
+          action: Object.freeze({ label: 'Sign up', prompt: 'Sign up for HirePool' })
+        })
+      }),
       welcome: HIREPOOL_WEBSITE_WELCOME,
       idleNudge: HIREPOOL_WEBSITE_IDLE_NUDGES
     })
@@ -202,6 +235,13 @@ export const HIREPOOL_SURFACE_CONFIG = Object.freeze({
       }),
       // Open once, the first time a user reaches their dashboard in this browser (e.g. right after signup).
       firstVisitOpen: true,
+      // First visit: soon (new users need guidance most). Helpful moments and the
+      // profile reminder: dashboard home page only, at most one popup a day.
+      appPopups: Object.freeze({
+        firstVisitDelayMs: 15000,
+        momentDelayMs: 12000,
+        profileReminderDelayMs: 30000
+      }),
       idleNudge: HIREPOOL_APP_IDLE_NUDGES,
       signupEnabled: false,
       loginMode: 'none'

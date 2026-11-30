@@ -24,6 +24,7 @@ import {
   isHirePoolPublicSiteUrl,
 } from "../../config/hirepool-site-policy.js";
 import { HirePoolAppSession } from "./hirepool-app-session.js";
+import { isDashboardHomePath, markDailyPopup, usedDailyPopup } from "./moments.js";
 
 /**
  * Event emitter for SDK lifecycle and conversation events
@@ -757,21 +758,25 @@ class AssistantSDK {
       );
     }
 
-    // Reasons to pop the assistant open: the first dashboard visit in this
-    // browser (e.g. right after signup), or an incomplete profile (once per
-    // login session). Either way it opens only after 30 seconds on the page.
+    // When the assistant opens by itself:
+    // 1. First dashboard visit in this browser (e.g. right after signup): after 15 seconds.
+    // 2. Otherwise, on the dashboard home page only and at most once a day:
+    //    a "helpful moment" from the user's own data (after 12 seconds), or else
+    //    the incomplete-profile reminder (after 30 seconds).
     const firstVisitKey = `hirepool-assistant:dashboard-welcomed:${userKey}`;
-    const profilePopupKey = `hirepool-assistant:profile-popup:${userKey}`;
+    const popups = this.config.behavior?.appPopups || {};
+    const role = welcome.role || session.identity?.userType || null;
+    const dailyScope = `app:${userKey}`;
     let firstVisit = false;
     let profilePopup = false;
     // Interactive welcome (task cards + profile progress) when no conversation is under way;
-    // otherwise the separate reminder card, once per login session.
+    // otherwise the separate reminder card.
     const welcomeShown = Boolean(this.widgetUI.showAppWelcome?.(welcome));
     if (welcome.profileNudge) {
       const shown = welcomeShown || this.widgetUI.showProfileNudge?.(welcome.profileNudge, userKey);
       try {
         const snoozed = Number(localStorage.getItem(`hirepool-assistant:profile-nudge:${userKey}:snoozed-until`) || 0) > Date.now();
-        profilePopup = Boolean(shown) && !snoozed && sessionStorage.getItem(profilePopupKey) !== "1";
+        profilePopup = Boolean(shown) && !snoozed;
       } catch {
         profilePopup = false; // storage blocked: never pop up repeatedly
       }
@@ -783,11 +788,18 @@ class AssistantSDK {
         firstVisit = false;
       }
     }
-    if (firstVisit || profilePopup) {
+    const report = (reason, how) => this.events.emit("dashboard-popup:opened", {
+      how,
+      role,
+      reason,
+      moment: welcome.moment?.id || null,
+      missing: welcome.profileNudge?.missing || [],
+    });
+    if (firstVisit) {
       const autoOpen = this.config.behavior?.autoOpen || {};
       this.widgetUI.scheduleAutoOpen?.(
         {
-          delayMs: autoOpen.delayMs || 30000,
+          delayMs: popups.firstVisitDelayMs || 15000,
           mobile: autoOpen.mobile || "bubble",
           teaser: autoOpen.teaser || "Hi! 👋 Need help with your dashboard?",
           snoozeHours: autoOpen.snoozeHours ?? 24,
@@ -796,18 +808,41 @@ class AssistantSDK {
           isBlocked: () => this._isQuietPage(),
           onOpen: (how) => {
             try {
-              if (firstVisit) localStorage.setItem(firstVisitKey, "1");
-              if (profilePopup) sessionStorage.setItem(profilePopupKey, "1");
+              localStorage.setItem(firstVisitKey, "1");
+              markDailyPopup(dailyScope);
             } catch {}
-            this.events.emit("dashboard-popup:opened", {
-              how,
-              role: welcome.role || null,
-              reason: profilePopup ? "profile-incomplete" : "first-visit",
-              missing: welcome.profileNudge?.missing || [],
-            });
+            report("first-visit", how);
           },
         },
       );
+    } else if (!usedDailyPopup(dailyScope)) {
+      const onHome = () =>
+        typeof window !== "undefined" && isDashboardHomePath(window.location.pathname, role) && !this._isQuietPage();
+      const moment = welcome.moment && typeof welcome.moment === "object" ? welcome.moment : null;
+      const scheduled = moment
+        ? this.widgetUI.scheduleAppPopup?.({
+            delayMs: popups.momentDelayMs || 12000,
+            moment,
+            momentScope: `app:${userKey}`,
+            isBlocked: () => !onHome(),
+            onShown: (how) => {
+              markDailyPopup(dailyScope);
+              report("moment", how);
+            },
+          })
+        : false;
+      if (!scheduled && profilePopup) {
+        const autoOpen = this.config.behavior?.autoOpen || {};
+        this.widgetUI.scheduleAppPopup?.({
+          delayMs: popups.profileReminderDelayMs || 30000,
+          teaser: autoOpen.teaser || "Hi! 👋 Need help with your dashboard?",
+          isBlocked: () => !onHome(),
+          onShown: (how) => {
+            markDailyPopup(dailyScope);
+            report("profile-incomplete", how);
+          },
+        });
+      }
     }
     this.events.emit("welcome", { role: welcome.role || null });
   }

@@ -220,7 +220,8 @@ test('the SDK never pops up on interview, screening, offer, or onboarding pages'
   for (const page of ['screening', 'ai-interview', 'offers?', 'onboarding']) {
     assert.ok(sdkSource.includes(page), `quiet page list includes ${page}`);
   }
-  assert.match(sdkSource, /profile-popup:/, 'popup is limited per login session');
+  assert.match(sdkSource, /usedDailyPopup\(dailyScope\)/, 'popups are limited to one a day');
+  assert.match(sdkSource, /isDashboardHomePath\(window\.location\.pathname, role\)/, 'moments and reminders only on the dashboard home page');
 });
 
 test('dashboard pop-up waits 30 seconds on the page for every role', async () => {

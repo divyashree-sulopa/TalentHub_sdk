@@ -68,6 +68,7 @@ function route(method, path, body) {
   if (p === '/api/v1/applications/consultancy-submit' && method === 'POST') return [200, { submitted: body.candidate_ids.length, job_id: body.job_id }];
   if (p === '/api/v1/applications/my-applications' || p === '/api/v1/applications') return [200, { items: [], total: 0 }];
   if (p === '/api/v1/consultancies/dashboard') return [200, { total_candidates: db.bench.length }];
+  if (p === '/api/v1/clients/dashboard') return [200, { total_jobs: db.clientJobsPosted || 0, pending_review: db.clientPendingReview || 0 }];
   return [404, { detail: `No mock for ${method} ${p}` }];
 }
 test('website bot and all three dashboard role workflows work end to end', { timeout: 240000 }, async () => {
@@ -192,6 +193,7 @@ test('website bot and all three dashboard role workflows work end to end', { tim
   {
     const c = sessions.candidate.credential;
     const welcome = await api('get', 'welcome?hour=10', c);
+    check('candidate: low-profile moment opens the profile form', welcome.body.moment?.id === 'candidate_profile_low' && welcome.body.moment?.action?.kind === 'profile-form', JSON.stringify(welcome.body.moment));
     check('candidate: welcome with actions + progress', welcome.status === 200 && welcome.body.actions?.length && welcome.body.profileProgress, JSON.stringify(welcome.body).slice(0, 120));
     const form = await api('get', 'profile-form?mode=missing', c);
     check('candidate: profile form lists missing fields', form.status === 200 && form.body.fields?.some(f => f.key === 'current_location'), form.status + ' ' + JSON.stringify(form.body).slice(0, 100));
@@ -238,6 +240,10 @@ test('website bot and all three dashboard role workflows work end to end', { tim
   {
     const c = sessions.client.credential;
     const welcome = await api('get', 'welcome?hour=15', c);
+    check('company: no-jobs moment offers to post a job', welcome.body.moment?.id === 'client_no_jobs' && welcome.body.moment?.action?.prompt === 'Post a job', JSON.stringify(welcome.body.moment));
+    db.clientJobsPosted = 2; db.clientPendingReview = 5;
+    const busy = await api('get', 'welcome?hour=15', c);
+    check('company: applications-waiting moment', busy.body.moment?.id === 'client_applications_waiting' && /5 applications are waiting/.test(busy.body.moment?.text || ''), JSON.stringify(busy.body.moment));
     check('company: welcome has "Post a new job"', welcome.body.actions?.some(a => a.prompt === 'Post a new job'), JSON.stringify(welcome.body.actions || welcome.body).slice(0, 100));
     const up = await upload(A, JD, 'jd.txt', c);
     check('company: JD upload offers create job', up.body.insight?.options?.some(o => o.id === 'create_job'), JSON.stringify(up.body.insight || up.body.error).slice(0, 120));
@@ -260,6 +266,7 @@ test('website bot and all three dashboard role workflows work end to end', { tim
     const c = sessions.consultancy.credential;
     const welcome = await api('get', 'welcome?hour=19', c);
     check('agency: welcome greets with org + progress', welcome.body.salutation === 'Good evening, Divya! 👋', welcome.body.salutation);
+    check('agency: empty bench moment offers resume upload', (welcome.body.moment?.id === 'agency_empty_bench' && welcome.body.moment?.action?.kind === 'upload'), JSON.stringify(welcome.body.moment));
     const t1 = await chat(A, 'Add a candidate', null, c);
     const conv = t1.body.conversationId;
     const t2 = await chat(A, 'boomi boomi@gmail.com software engineer', conv, c);
