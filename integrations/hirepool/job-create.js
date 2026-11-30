@@ -5,6 +5,7 @@
  */
 
 import { validateJobCreation } from '../../backend/src/dynamic-api/schemas/hirepool-schemas.js';
+import { formatSalaryRange } from './reply-blocks.js';
 
 const CANCEL_PATTERN = /^\s*(?:cancel|stop|never\s*mind|discard|quit|exit)\b(?:\s+(?:job\s+creation|job\s+posting|job|posting|creation))?[.!?]*$/i;
 const CONFIRM_JOB_PATTERN = /^\s*(?:(?:please\s+)?(?:add|create|post|publish|submit|save)\s+(?:the\s+|this\s+)?job|confirm(?:\s+and\s+execute)?|looks?\s+good|create\s+it|post\s+it|add\s+it|publish\s+it|yes|proceed)\b[.!?]*$/i;
@@ -356,9 +357,10 @@ export async function handleHirePoolJobCreateTurn({
       const locStr = Array.isArray(validation.normalized.locations) && validation.normalized.locations.length
         ? validation.normalized.locations.join(', ')
         : (validation.normalized.location || 'Not specified');
-      const salaryStr = validation.normalized.salary_min && validation.normalized.salary_max
-        ? `₹ ${Number(validation.normalized.salary_min).toLocaleString()} – ${Number(validation.normalized.salary_max).toLocaleString()} (${validation.normalized.pay_period || 'year'})`
-        : (mergedJobData.salary || 'Not specified');
+      const salaryStr = formatSalaryRange(validation.normalized.salary_min, validation.normalized.salary_max, {
+        currency: validation.normalized.salary_currency,
+        period: validation.normalized.pay_period
+      }) || mergedJobData.salary || 'Not specified';
       const skillsStr = Array.isArray(validation.normalized.required_skills) && validation.normalized.required_skills.length
         ? validation.normalized.required_skills.join(', ')
         : 'Not specified';

@@ -76,7 +76,7 @@ test('results read like the agreed conversation and end by offering the account'
     criteria: { query: 'React developer', location: 'Bengaluru', workMode: 'hybrid' }
   }, { now: NOW });
   assert.match(text, /Here is an open role on HirePool that fits:/);
-  assert.match(text, /🟢 \*\*Frontend Developer \(React\)\*\* · Acme · Bengaluru · Hybrid · posted 2 days ago/);
+  assert.match(text, /"title":"Frontend Developer \(React\)","subtitle":"Acme · Bengaluru","tags":\["Hybrid","posted 2 days ago"\]/);
   assert.match(text, /Shall I create one for you now\?/);
   assert.doesNotMatch(text, /free|https?:\/\//i, 'no pricing claims or production links');
 });

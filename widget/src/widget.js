@@ -94,11 +94,27 @@ export class AssistantWidgetUI {
   /**
    * Mount widget into the DOM
    */
+  /**
+   * The chat uses Inter on every device. Fonts declared inside the widget's shadow root
+   * are ignored by browsers, so the font is added to the page once. If the page blocks it,
+   * the device's own font is used.
+   */
+  _ensureInterFont() {
+    if (typeof document === 'undefined' || !document.head || typeof document.querySelector !== 'function') return;
+    if (document.querySelector('link[data-hirepool-assistant-font]')) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap';
+    link.setAttribute('data-hirepool-assistant-font', '1');
+    document.head.appendChild(link);
+  }
+
   mount(cssContent = '') {
     // Prevent duplicate DOM attachment
     if (this.hostElement && this.hostElement.parentNode) {
       return;
     }
+    this._ensureInterFont();
     if (document.getElementById('ai-assistant-plugin-root')) {
       throw new Error('An AI Assistant widget is already mounted on this page.');
     }
@@ -382,7 +398,7 @@ export class AssistantWidgetUI {
     // Link buttons ("View applications"): a page of the app the user is already in
     // opens right here instead of in a new tab.
     this.messagesList?.addEventListener('click', event => {
-      const link = event.target?.closest?.('a.ai-link-btn');
+      const link = event.target?.closest?.('a.ai-link-btn, a.ai-card-action');
       if (!link || typeof window === 'undefined') return;
       try {
         const url = new URL(link.href);

@@ -74,7 +74,8 @@ test('Employer Workflow 1: formatJobsList formats active jobs and empty jobs cor
   assert.match(formatted, /Bengaluru/);
   assert.match(formatted, /hybrid/i);
   assert.match(formatted, /permanent/i);
-  assert.match(formatted, /2,000,000/);
+  assert.match(formatted, /₹20–30 LPA/, 'salary in Indian format');
+  assert.match(formatted, /```cards/);
 });
 
 test('Employer Workflow 2: formatClientApplicationsList formats applicant details & review link', () => {
@@ -122,18 +123,15 @@ test('Employer Workflow 3: formatClientDashboardStats formats Overview, Awaiting
     ]
   };
   const formatted = formatClientDashboardStats(stats);
-  assert.match(formatted, /### Dashboard Overview/);
-  assert.match(formatted, /- \*\*Active Jobs:\*\* 3/);
-  assert.match(formatted, /- \*\*Total Applications:\*\* 42/);
-  assert.match(formatted, /- \*\*Pending Review:\*\* 12/);
-  assert.match(formatted, /### Awaiting Your Action/);
-  assert.match(formatted, /- \*\*Shortlisted Candidates:\*\* 6/);
+  const tile = (label, value) => assert.ok(formatted.includes(`{"label":"${label}","value":"${value}"`), `${label} ${value}`);
+  assert.match(formatted, /## Your hiring dashboard/);
+  tile('Active jobs', 3);
+  tile('Applications', 42);
+  tile('To review', 12);
+  tile('Shortlisted', 6);
+  tile('Hired', 2);
+  tile('Jobs posted', 5);
   assert.match(formatted, /\n\n\[Review applications\]\(http:\/\/localhost:5173\/client\/applications\)$/);
-  assert.match(formatted, /### Hiring Pipeline/);
-  assert.match(formatted, /- \*\*Applied:\*\* 42/);
-  assert.match(formatted, /- \*\*In Review:\*\* 12/);
-  assert.match(formatted, /- \*\*Shortlisted:\*\* 6/);
-  assert.match(formatted, /- \*\*Hired:\*\* 2/);
   assert.match(formatted, /Priya Sharma/);
 });
 
@@ -496,9 +494,9 @@ test('Employer Workflow 6: Live API chat routing for client jobs, applications, 
         message: 'Dashboard stats'
       });
     assert.equal(dashRes.status, 200);
-    assert.match(dashRes.body.text, /Employer Dashboard Statistics/);
-    assert.match(dashRes.body.text, /Active Jobs/);
-    assert.match(dashRes.body.text, /Total Applications/);
+    assert.match(dashRes.body.text, /Your hiring dashboard/);
+    assert.match(dashRes.body.text, /"label":"Active jobs"/);
+    assert.match(dashRes.body.text, /"label":"Applications"/);
     assert.match(dashRes.body.text, /http:\/\/localhost:5173\/client\/applications/);
     assert.doesNotMatch(dashRes.body.text, /## Company Profile Details/);
 
@@ -937,18 +935,15 @@ test('Employer Workflow 10: Dashboard stats zero values vs API errors & job list
     hired: 0
   };
   const zeroFormatted = formatClientDashboardStats(genuineZeroStats);
-  assert.match(zeroFormatted, /- \*\*Active Jobs:\*\* 0/);
-  assert.match(zeroFormatted, /- \*\*Total Applications:\*\* 0/);
-  assert.match(zeroFormatted, /- \*\*Pending Review:\*\* 0/);
-  assert.match(zeroFormatted, /- \*\*Total Jobs Posted:\*\* 0/);
-  assert.match(zeroFormatted, /- \*\*Shortlisted Candidates:\*\* 0/);
-  assert.match(zeroFormatted, /- \*\*Hired:\*\* 0/);
+  for (const label of ['Active jobs', 'Applications', 'To review', 'Jobs posted', 'Shortlisted', 'Hired']) {
+    assert.ok(zeroFormatted.includes(`{"label":"${label}","value":"0"`), `${label} 0`);
+  }
 
   // 2. API error in stats produces error notice, NOT fake zeroes
   const errorStats = { error: true };
   const errFormatted = formatClientDashboardStats(errorStats);
   assert.match(errFormatted, /Could not retrieve Employer dashboard statistics/i);
-  assert.doesNotMatch(errFormatted, /- \*\*Active Jobs:\*\* 0/);
+  assert.doesNotMatch(errFormatted, /```stats/);
 
   // 3. Null / invalid stats produces clear error
   assert.match(formatClientDashboardStats(null), /Could not retrieve Employer dashboard statistics/i);

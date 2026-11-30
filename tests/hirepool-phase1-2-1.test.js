@@ -757,11 +757,11 @@ test('Phase 1.2.1 A: matching response formatters omit Application status & Scre
 
   assert.match(formatted, /ML Platform Engineer/);
   assert.match(formatted, /DeepCore AI/);
-  assert.match(formatted, /Location:\*\* Bengaluru/);
-  assert.match(formatted, /Work type:\*\* hybrid|Work type:\*\* Hybrid/i);
-  assert.match(formatted, /Job type:\*\* Full-time/);
-  assert.match(formatted, /HirePool match:\*\* 91%/);
-  assert.match(formatted, /Required skills:\*\* Python, PyTorch/);
+  assert.match(formatted, /DeepCore AI · Bengaluru/);
+  assert.match(formatted, /"Hybrid"/);
+  assert.match(formatted, /"Full-time"/);
+  assert.match(formatted, /\{"text":"91% match","accent":true\}/);
+  assert.match(formatted, /Skills: Python, PyTorch/);
   assert.doesNotMatch(formatted, /Application status|Screening:|No existing application|Requires checking/i);
 
   const searchFormatted = formatGeneralReadResults([
@@ -825,8 +825,8 @@ test('Phase 1.2.1 A: JSON & SSE Find matching jobs omit internal screening/statu
       .send({ assistantId: 'hirepool', message: 'Find matching jobs', stream: false })
       .expect(200);
     assert.match(jsonRes.body.text, /ML Platform Engineer/);
-    assert.match(jsonRes.body.text, /HirePool match:/);
-    assert.match(jsonRes.body.text, /Required skills:/);
+    assert.match(jsonRes.body.text, /% match"/);
+    assert.match(jsonRes.body.text, /Skills: /);
     assert.doesNotMatch(jsonRes.body.text, /Application status|Screening:|No existing application found|Requires checking job details/i);
 
     // 2. SSE /api/chat/stream

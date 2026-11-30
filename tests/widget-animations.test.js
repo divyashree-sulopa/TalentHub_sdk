@@ -40,3 +40,17 @@ test('cards react and the choice lights up before it is sent', () => {
   assert.match(css, /\.ai-role-cards\.is-leaving > :not\(\.is-picked\)/);
   assert.match(widget, /button\.classList\.add\('is-picked'\);[\s\S]*?setTimeout\(go, 240\);/);
 });
+
+test('message look: readable links, Inter font, cards and number tiles', async () => {
+  const { parseMarkdown } = await import('../widget/src/markdown.js');
+  const { formatSalaryRange, cardsBlock, statsBlock } = await import('../integrations/hirepool/reply-blocks.js');
+  assert.ok(css.includes('.ai-bubble a:not(.ai-link-btn) {\n  color: #3f6212;') || /\.ai-bubble a:not\(\.ai-link-btn\) \{\s*color: #3f6212;/.test(css), 'links are dark green');
+  assert.match(widget, /fonts\.googleapis\.com\/css2\?family=Inter/);
+  assert.equal(formatSalaryRange(250000, 300000), '₹2.5–3 LPA');
+  assert.equal(formatSalaryRange(40000, 60000, { period: 'month' }), '₹40,000 – 60,000 / month');
+  const html = parseMarkdown(`${cardsBlock([{ title: 'Dev <b>', subtitle: 'Acme', tags: ['Remote', { text: '₹2.5–3 LPA', accent: true }], action: { label: 'View job', url: 'javascript:alert(1)' } }])}\n\n${statsBlock([{ label: 'Active jobs', value: 3 }])}`);
+  assert.match(html, /<div class="ai-card-title">Dev &lt;b&gt;<\/div>/, 'escaped');
+  assert.doesNotMatch(html, /javascript:/, 'unsafe links dropped');
+  assert.match(html, /<span class="ai-card-tag is-accent">₹2\.5–3 LPA<\/span>/);
+  assert.match(html, /<div class="ai-stat-value">3<\/div><div class="ai-stat-label">Active jobs<\/div>/);
+});

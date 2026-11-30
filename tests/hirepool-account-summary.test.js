@@ -71,10 +71,11 @@ test('candidate dashboard shows completeness and applications by status', () => 
       ]
     }
   });
-  assert.match(text, /\*\*80%\*\* complete/);
-  assert.match(text, /\*\*Applications:\*\* 3/);
-  assert.match(text, /- Interviewing: 1/);
-  assert.match(text, /- Not selected: 1/);
+  // Number tiles: profile completion, applications, and applications by status.
+  assert.match(text, /"label":"Profile complete","value":"80%"/);
+  assert.match(text, /"label":"Applications","value":"3"/);
+  assert.match(text, /"label":"Interviewing","value":"1"/);
+  assert.match(text, /"label":"Not selected","value":"1"/);
   assert.match(text, /- UI Engineer at Beta: Interviewing/);
   assert.match(text, /complete your profile/);
 });

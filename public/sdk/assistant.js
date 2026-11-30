@@ -28,9 +28,61 @@ var AssistantSDKBundle = (() => {
     if (typeof str !== "string") return "";
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
+  function safeHttpUrl(value) {
+    try {
+      const url = new URL(String(value || ""));
+      return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+  var esc = (value, max = 200) => escapeHtml(String(value ?? "").slice(0, max));
+  function renderCards(items) {
+    if (!Array.isArray(items) || !items.length) return "";
+    const cards = items.slice(0, 20).filter((item) => item && typeof item === "object" && item.title).map((item) => {
+      const tags = (Array.isArray(item.tags) ? item.tags : []).slice(0, 6).map((tag) => {
+        const label = typeof tag === "string" ? tag : tag?.text;
+        if (!label) return "";
+        return `<span class="ai-card-tag${tag?.accent ? " is-accent" : ""}">${esc(label, 60)}</span>`;
+      }).join("");
+      const url = safeHttpUrl(item.action?.url);
+      const action = url && item.action?.label ? `<a class="ai-card-action" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${esc(item.action.label, 40)}</a>` : "";
+      return `<div class="ai-card">
+      <div class="ai-card-title">${esc(item.title, 160)}</div>
+      ${item.subtitle ? `<div class="ai-card-sub">${esc(item.subtitle, 240)}</div>` : ""}
+      ${tags ? `<div class="ai-card-tags">${tags}</div>` : ""}
+      ${item.note ? `<div class="ai-card-note">${esc(item.note, 240)}</div>` : ""}
+      ${action}
+    </div>`;
+    });
+    return cards.length ? `<div class="ai-cards">${cards.join("")}</div>` : "";
+  }
+  function renderStats(items) {
+    if (!Array.isArray(items) || !items.length) return "";
+    const tiles = items.slice(0, 8).filter((item) => item && item.label !== void 0 && item.value !== void 0).map(
+      (item) => `<div class="ai-stat${item.accent ? " is-accent" : ""}"><div class="ai-stat-value">${esc(item.value, 20)}</div><div class="ai-stat-label">${esc(item.label, 60)}</div></div>`
+    );
+    return tiles.length ? `<div class="ai-stats">${tiles.join("")}</div>` : "";
+  }
   function parseMarkdown(text) {
     if (!text) return "";
-    const textWithoutAction = text.replace(/```(?:action:[a-zA-Z0-9_-]+|action)\s*\n[\s\S]*?\n```/gi, "").trim();
+    let textWithoutAction = text.replace(/```(?:action:[a-zA-Z0-9_-]+|action)\s*\n[\s\S]*?\n```/gi, "").trim();
+    const blocks = [];
+    textWithoutAction = textWithoutAction.replace(/```(cards|stats)\s*\n([\s\S]*?)\n```/g, (match, kind, json) => {
+      let html = "";
+      try {
+        const data = JSON.parse(json);
+        html = kind === "cards" ? renderCards(data) : renderStats(data);
+      } catch {
+        html = "";
+      }
+      blocks.push(html);
+      return `
+
+AIBLOCK${blocks.length - 1}AIBLOCK
+
+`;
+    });
     let md = escapeHtml(textWithoutAction);
     md = md.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
       const langLabel = lang ? `<span class="code-lang">${lang}</span>` : "";
@@ -71,7 +123,7 @@ var AssistantSDKBundle = (() => {
       }
       return `<p>${trimmed.replace(/\n/g, "<br/>")}</p>`;
     }).filter(Boolean).join("");
-    return formatted;
+    return formatted.replace(/(?:<p>)?AIBLOCK(\d+)AIBLOCK(?:<\/p>)?/g, (match, index) => blocks[Number(index)] || "");
   }
 
   // config/hirepool-site-policy.js
@@ -3225,10 +3277,25 @@ var AssistantSDKBundle = (() => {
     /**
      * Mount widget into the DOM
      */
+    /**
+     * The chat uses Inter on every device. Fonts declared inside the widget's shadow root
+     * are ignored by browsers, so the font is added to the page once. If the page blocks it,
+     * the device's own font is used.
+     */
+    _ensureInterFont() {
+      if (typeof document === "undefined" || !document.head || typeof document.querySelector !== "function") return;
+      if (document.querySelector("link[data-hirepool-assistant-font]")) return;
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap";
+      link.setAttribute("data-hirepool-assistant-font", "1");
+      document.head.appendChild(link);
+    }
     mount(cssContent = "") {
       if (this.hostElement && this.hostElement.parentNode) {
         return;
       }
+      this._ensureInterFont();
       if (document.getElementById("ai-assistant-plugin-root")) {
         throw new Error("An AI Assistant widget is already mounted on this page.");
       }
@@ -3469,7 +3536,7 @@ var AssistantSDKBundle = (() => {
       });
       this.backdrop?.addEventListener("click", () => this.close());
       this.messagesList?.addEventListener("click", (event) => {
-        const link = event.target?.closest?.("a.ai-link-btn");
+        const link = event.target?.closest?.("a.ai-link-btn, a.ai-card-action");
         if (!link || typeof window === "undefined") return;
         try {
           const url = new URL(link.href);
@@ -10840,6 +10907,190 @@ ${tag}` : tag;
   }
 }
 
+/* Message typography: one font everywhere (Inter, loaded by the widget), clear headings,
+   readable links, quiet labels, friendly example pills, and more width for replies. */
+:host {
+  font-family: 'Inter', var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.ai-bubble {
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ai-theme-hirepool .ai-message-row.assistant > .ai-bubble {
+  max-width: 94%;
+}
+
+.ai-bubble h2,
+.ai-bubble h3,
+.ai-bubble h4 {
+  color: var(--ai-text);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.ai-bubble h2 { font-size: 16px; margin: 4px 0 8px; }
+.ai-bubble h3 { font-size: 14.5px; margin: 12px 0 6px; }
+.ai-bubble h4 { font-size: 14px; margin: 12px 0 4px; }
+.ai-bubble > :first-child { margin-top: 0; }
+
+/* Links inside sentences: dark green and underlined (lime is for buttons). */
+.ai-bubble a:not(.ai-link-btn) {
+  color: #3f6212;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.ai-bubble a:not(.ai-link-btn):hover {
+  color: #365314;
+}
+
+[data-theme="dark"] .ai-bubble a:not(.ai-link-btn) {
+  color: var(--ai-primary);
+}
+
+/* "Company: Acme": the label is quiet, the value stands out. */
+.ai-bubble li > strong:first-child {
+  color: var(--ai-text-muted);
+  font-weight: 500;
+}
+
+/* Examples (\`B.E.\`): a light green pill in the normal font, not a code box. */
+.ai-bubble code.inline-code,
+.ai-theme-hirepool .ai-bubble code.inline-code {
+  background: #f1f9e4;
+  border: 1px solid #d9f0b4;
+  border-radius: 6px;
+  color: #365314;
+  font-family: inherit;
+  font-size: 0.95em;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .ai-bubble code.inline-code {
+  background: rgba(163, 230, 53, 0.14);
+  border-color: rgba(163, 230, 53, 0.3);
+  color: #d9f99d;
+}
+
+/* Cards (jobs, applications, candidates) and number tiles (dashboards) inside replies. */
+.ai-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.ai-card {
+  border: 1px solid #e3e8ee;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--ai-bg);
+}
+
+.ai-card-title {
+  color: var(--ai-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.ai-card-sub {
+  color: var(--ai-text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.ai-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.ai-card-tag {
+  background: var(--ai-surface-alt);
+  border-radius: 999px;
+  color: var(--ai-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+}
+
+.ai-card-tag.is-accent {
+  background: #f1f9e4;
+  color: #365314;
+}
+
+.ai-card-note {
+  color: var(--ai-text-muted);
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.ai-card-action {
+  display: inline-block;
+  margin-top: 8px;
+  color: #3f6212 !important;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none !important;
+}
+
+.ai-card-action::after {
+  content: " \u2192";
+}
+
+.ai-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.ai-stat {
+  background: var(--ai-surface-alt);
+  border-radius: 12px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.ai-stat-value {
+  color: var(--ai-text);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.ai-stat-label {
+  color: var(--ai-text-muted);
+  font-size: 12px;
+  line-height: 1.3;
+  margin-top: 3px;
+}
+
+.ai-stat.is-accent {
+  background: #f1f9e4;
+}
+
+.ai-stat.is-accent .ai-stat-value {
+  color: #365314;
+}
+
+[data-theme="dark"] .ai-card { border-color: var(--ai-border); }
+[data-theme="dark"] .ai-card-tag.is-accent,
+[data-theme="dark"] .ai-stat.is-accent { background: rgba(163, 230, 53, 0.14); color: #d9f99d; }
+[data-theme="dark"] .ai-stat.is-accent .ai-stat-value { color: #d9f99d; }
+[data-theme="dark"] .ai-card-action { color: var(--ai-primary) !important; }
+
 /* Phones: the chat is a floating card (a gap on every side, the page dimmed behind it).
    It fits the part of the screen that is visible, so the keyboard and the browser's own
    bars never cover the message box. The round launcher hides while the chat is open. */
@@ -10898,6 +11149,11 @@ ${tag}` : tag;
   .ai-form-input {
     font-size: 16px;
   }
+
+  /* Easier reading on a small screen. */
+  .ai-bubble { font-size: 14.5px; line-height: 1.5; }
+  .ai-card-title { font-size: 15px; }
+  .ai-card-sub, .ai-card-action { font-size: 13px; }
 
   /* More room for the conversation. */
   .ai-footer-note {

@@ -14,11 +14,69 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function safeHttpUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const esc = (value, max = 200) => escapeHtml(String(value ?? '').slice(0, max));
+
+/** ```cards [{ title, subtitle, tags: [text | { text, accent }], note, action: { label, url } }] ``` */
+function renderCards(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const cards = items.slice(0, 20).filter(item => item && typeof item === 'object' && item.title).map(item => {
+    const tags = (Array.isArray(item.tags) ? item.tags : []).slice(0, 6).map(tag => {
+      const label = typeof tag === 'string' ? tag : tag?.text;
+      if (!label) return '';
+      return `<span class="ai-card-tag${tag?.accent ? ' is-accent' : ''}">${esc(label, 60)}</span>`;
+    }).join('');
+    const url = safeHttpUrl(item.action?.url);
+    const action = url && item.action?.label
+      ? `<a class="ai-card-action" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${esc(item.action.label, 40)}</a>`
+      : '';
+    return `<div class="ai-card">
+      <div class="ai-card-title">${esc(item.title, 160)}</div>
+      ${item.subtitle ? `<div class="ai-card-sub">${esc(item.subtitle, 240)}</div>` : ''}
+      ${tags ? `<div class="ai-card-tags">${tags}</div>` : ''}
+      ${item.note ? `<div class="ai-card-note">${esc(item.note, 240)}</div>` : ''}
+      ${action}
+    </div>`;
+  });
+  return cards.length ? `<div class="ai-cards">${cards.join('')}</div>` : '';
+}
+
+/** ```stats [{ label, value, accent }] ``` — big numbers in a 2-column grid. */
+function renderStats(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const tiles = items.slice(0, 8).filter(item => item && item.label !== undefined && item.value !== undefined).map(item =>
+    `<div class="ai-stat${item.accent ? ' is-accent' : ''}"><div class="ai-stat-value">${esc(item.value, 20)}</div><div class="ai-stat-label">${esc(item.label, 60)}</div></div>`
+  );
+  return tiles.length ? `<div class="ai-stats">${tiles.join('')}</div>` : '';
+}
+
 export function parseMarkdown(text) {
   if (!text) return '';
 
   // Filter out action code blocks from standard markdown formatting
-  const textWithoutAction = text.replace(/```(?:action:[a-zA-Z0-9_-]+|action)\s*\n[\s\S]*?\n```/gi, '').trim();
+  let textWithoutAction = text.replace(/```(?:action:[a-zA-Z0-9_-]+|action)\s*\n[\s\S]*?\n```/gi, '').trim();
+
+  // Cards and number tiles (```cards / ```stats with JSON) become their own blocks.
+  const blocks = [];
+  textWithoutAction = textWithoutAction.replace(/```(cards|stats)\s*\n([\s\S]*?)\n```/g, (match, kind, json) => {
+    let html = '';
+    try {
+      const data = JSON.parse(json);
+      html = kind === 'cards' ? renderCards(data) : renderStats(data);
+    } catch {
+      html = '';
+    }
+    blocks.push(html);
+    return `\n\nAIBLOCK${blocks.length - 1}AIBLOCK\n\n`;
+  });
 
   // Step 1: Escape all raw HTML
   let md = escapeHtml(textWithoutAction);
@@ -86,5 +144,6 @@ export function parseMarkdown(text) {
     return `<p>${trimmed.replace(/\n/g, '<br/>')}</p>`;
   }).filter(Boolean).join('');
 
-  return formatted;
+  // Put the cards / number tiles in place of their markers.
+  return formatted.replace(/(?:<p>)?AIBLOCK(\d+)AIBLOCK(?:<\/p>)?/g, (match, index) => blocks[Number(index)] || '');
 }

@@ -9,6 +9,7 @@
  */
 
 import { computeProfileGaps } from './app-welcome.js';
+import { statsBlock } from './reply-blocks.js';
 
 export const HIREPOOL_PROFILE_OPERATIONS = Object.freeze({
   candidate: Object.freeze({ profile: 'get_my_profile_api_v1_candidates_profile_get' }),
@@ -119,27 +120,27 @@ export function formatCandidateDashboard({ profile = null, applications = null }
   const out = ['## Your HirePool overview'];
   const gaps = computeProfileGaps('candidate', { profile });
 
+  const tiles = [];
   if (profile) {
-    const completion = gaps.completion !== null ? `**${gaps.completion}%** complete` : 'available';
-    out.push('', `**Profile:** ${completion}`);
+    if (gaps.completion !== null) tiles.push({ label: 'Profile complete', value: `${gaps.completion}%`, accent: gaps.completion >= 100 });
     if (gaps.missing.length) {
       out.push(`Still missing: ${gaps.missing.slice(0, 3).join(', ')}${gaps.missing.length > 3 ? `, and ${gaps.missing.length - 3} more` : ''}.`);
     }
   } else {
-    out.push('', '**Profile:** I could not load your profile just now.');
+    out.push('', 'I could not load your profile just now.');
   }
 
   if (applications) {
     const items = Array.isArray(applications.items) ? applications.items : [];
     const total = Number.isInteger(applications.total) ? applications.total : items.length;
-    out.push('', `**Applications:** ${total}${applications.complete === false ? ' (showing the most recent)' : ''}`);
+    tiles.push({ label: applications.complete === false ? 'Applications (recent)' : 'Applications', value: total });
     if (items.length) {
       const counts = new Map();
       for (const item of items) {
         const label = statusLabel(item.status);
         counts.set(label, (counts.get(label) || 0) + 1);
       }
-      out.push(...[...counts.entries()].map(([label, count]) => `- ${label}: ${count}`));
+      for (const [label, count] of [...counts.entries()].slice(0, 4)) tiles.push({ label, value: count });
       const recent = [...items]
         .sort((a, b) => Date.parse(b.last_status_change_at || b.created_at || 0) - Date.parse(a.last_status_change_at || a.created_at || 0))
         .slice(0, 3)
@@ -149,8 +150,11 @@ export function formatCandidateDashboard({ profile = null, applications = null }
       out.push("You haven't applied to any jobs yet.");
     }
   } else {
-    out.push('', '**Applications:** I could not load your applications just now.');
+    out.push('', 'I could not load your applications just now.');
   }
+  // Number tiles go right under the heading.
+  const block = statsBlock(tiles);
+  if (block) out.splice(1, 0, '', block);
 
   out.push('', gaps.missing.length
     ? 'Want me to help you complete your profile, or find jobs that match you?'

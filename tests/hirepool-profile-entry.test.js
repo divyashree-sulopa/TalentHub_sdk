@@ -102,14 +102,16 @@ test('job lists use plain words and keep each job separate', () => {
     { title: 'Customer Relationship Executive', company_name: 'ZSapiens', remote_type: 'onsite', job_type: 'full_time', status: 'active', salary_min: 250000, salary_max: 300000 },
     { title: 'Customer Relationship Analyst', remote_type: 'onsite', job_type: 'full_time', status: 'active' }
   ]);
-  assert.match(text, /\*\*Type:\*\* Full-time/);
-  assert.match(text, /\*\*Work type:\*\* On-site/);
+  assert.match(text, /"Full-time"/);
+  assert.match(text, /"On-site"/);
+  assert.match(text, /\{"text":"₹2\.5–3 LPA","accent":true\}/, 'salary in Indian format');
   assert.doesNotMatch(text, /full_time|onsite/);
 
+  // Each job is its own card.
   const html = parseMarkdown(text);
   assert.doesNotMatch(html, /<em>/, 'nothing turns slanted');
-  assert.equal((html.match(/<ul>/g) || []).length, 2, 'each job has its own list');
-  assert.match(html, /<\/ul><h4>2\. Customer Relationship Analyst<\/h4>/, 'job 2 is not inside job 1');
+  assert.equal((html.match(/class="ai-card"/g) || []).length, 2, 'each job has its own card');
+  assert.match(html, /<div class="ai-card-title">Customer Relationship Analyst<\/div>/);
 });
 
 test('markdown: underscores inside words stay as they are; real emphasis still works', () => {

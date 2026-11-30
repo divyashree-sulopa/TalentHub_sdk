@@ -66,5 +66,5 @@ test('the chat asks for a real description instead of publishing the example tex
   assert.ok(!body.required_skills.includes('and Git'));
   assert.match(body.description, /^Build and maintain MERN web apps/);
   assert.equal(body.description_placeholder, undefined, 'internal flags are never sent to HirePool');
-  assert.match(second.text, /₹ 3,50,000|₹ 350,000/);
+  assert.match(second.text, /₹3\.5–5 LPA/, 'salary in Indian format');
 });

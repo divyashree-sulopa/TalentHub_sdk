@@ -8,6 +8,7 @@
  */
 
 import { z } from 'zod';
+import { cardsBlock, formatSalaryRange } from './reply-blocks.js';
 import { hirePoolApiTarget } from '../../backend/src/local-integrations/hirepool-api-url.js';
 
 export const HIREPOOL_JOB_SEARCH_ACTION = 'hirepool_search_jobs';
@@ -58,7 +59,9 @@ function normalizeJob(item) {
   const workMode = WORK_MODES.includes(item.remote_type) ? item.remote_type : null;
   const skills = Array.isArray(item.skills) ? item.skills.map(s => cleanText(s, 40)).filter(Boolean).slice(0, 5) : [];
   const publishedAt = typeof item.published_at === 'string' && !Number.isNaN(Date.parse(item.published_at)) ? item.published_at : null;
-  return { title, company, locations, workMode, skills, publishedAt };
+  const slug = typeof item.slug === 'string' && /^[a-z0-9][a-z0-9-]{0,199}$/i.test(item.slug) ? item.slug : null;
+  const salary = formatSalaryRange(item.salary_min, item.salary_max, { currency: item.salary_currency, period: item.pay_period });
+  return { title, company, locations, workMode, skills, publishedAt, slug, salary };
 }
 
 async function requestPublicJobs(params, { fetchImpl, env }) {
@@ -126,7 +129,7 @@ export async function searchPublicHirePoolJobs(criteria, { fetchImpl = (...a) =>
   return { jobs: [], total: 0, relaxed: null, criteria: normalized };
 }
 
-const WORK_MODE_LABELS = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'Onsite' };
+const WORK_MODE_LABELS = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' };
 
 function postedAgo(iso, now = Date.now()) {
   if (!iso) return null;
@@ -153,7 +156,7 @@ function escapeMarkdown(text) {
 }
 
 /** Visitor-facing reply for a search result (Markdown). */
-export function formatPublicJobResults(result, { now = Date.now() } = {}) {
+export function formatPublicJobResults(result, { now = Date.now(), websiteOrigin = null } = {}) {
   const { jobs, criteria, relaxed, total } = result;
   const what = escapeMarkdown(criteria.query || 'that role');
 
@@ -176,22 +179,28 @@ export function formatPublicJobResults(result, { now = Date.now() } = {}) {
     intro = `Nothing in ${escapeMarkdown(criteria.location)} right now, but here ${jobs.length === 1 ? 'is a matching role' : 'are matching roles'} elsewhere:`;
   }
 
-  const lines = jobs.map(job => {
-    const details = [
-      job.company && escapeMarkdown(job.company),
-      job.locations.length && escapeMarkdown(job.locations.join(', ')),
-      job.workMode && WORK_MODE_LABELS[job.workMode],
+  let origin = null;
+  try {
+    const parsed = websiteOrigin ? new URL(websiteOrigin) : null;
+    origin = parsed && /^https?:$/.test(parsed.protocol) ? parsed.origin : null;
+  } catch {}
+  const cards = jobs.map(job => ({
+    title: escapeMarkdown(job.title),
+    subtitle: [job.company && escapeMarkdown(job.company), job.locations.length && escapeMarkdown(job.locations.join(', '))].filter(Boolean).join(' · '),
+    tags: [
+      job.workMode ? WORK_MODE_LABELS[job.workMode] : null,
+      job.salary ? { text: job.salary, accent: true } : null,
       postedAgo(job.publishedAt, now)
-    ].filter(Boolean).join(' · ');
-    const skills = job.skills.length ? `\n  Skills: ${escapeMarkdown(job.skills.slice(0, 3).join(', '))}` : '';
-    return `🟢 **${escapeMarkdown(job.title)}**${details ? ` · ${details}` : ''}${skills}`;
-  });
+    ].filter(Boolean),
+    note: job.skills.length ? `Skills: ${escapeMarkdown(job.skills.slice(0, 4).join(', '))}` : '',
+    action: origin && job.slug ? { label: 'View job', url: `${origin}/jobs/${job.slug}` } : null
+  }));
 
   const more = total > jobs.length ? `\n\nThere are more matching roles on HirePool once you sign in.` : '';
   return [
     intro,
     '',
-    lines.join('\n\n'),
+    cardsBlock(cards),
     more,
     '',
     'To apply, you need a HirePool account. **Shall I create one for you now?**'

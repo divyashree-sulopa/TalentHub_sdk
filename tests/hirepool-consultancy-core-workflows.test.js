@@ -628,12 +628,13 @@ test('Consultancy 9: Consultancy dashboard displays actual metrics, preserves ge
   };
 
   const formattedZeros = formatDashboardStats(genuineZeros);
-  assert.match(formattedZeros, /Total Candidates \(Bench\):\*\* 0/);
-  assert.match(formattedZeros, /Available Candidates:\*\* 0/);
-  assert.match(formattedZeros, /Active Submissions:\*\* 0/);
-  assert.match(formattedZeros, /Placements This Month:\*\* 0/);
-  assert.match(formattedZeros, /Successful Placements:\*\* 0/);
-  assert.match(formattedZeros, /Open Quotes:\*\* 0/);
+  const tile = (text, label, value) => assert.ok(text.includes(`{"label":"${label}","value":"${value}"`), `${label} ${value}`);
+  tile(formattedZeros, 'Candidates on bench', 0);
+  tile(formattedZeros, 'Available now', 0);
+  tile(formattedZeros, 'Active submissions', 0);
+  tile(formattedZeros, 'Placements this month', 0);
+  tile(formattedZeros, 'Successful placements', 0);
+  tile(formattedZeros, 'Open quotes', 0);
 
   // Real non-zero stats
   const activeStats = {
@@ -646,12 +647,12 @@ test('Consultancy 9: Consultancy dashboard displays actual metrics, preserves ge
   };
 
   const formattedStats = formatDashboardStats(activeStats);
-  assert.match(formattedStats, /Total Candidates \(Bench\):\*\* 45/);
-  assert.match(formattedStats, /Available Candidates:\*\* 32/);
-  assert.match(formattedStats, /Active Submissions:\*\* 18/);
-  assert.match(formattedStats, /Placements This Month:\*\* 3/);
-  assert.match(formattedStats, /Successful Placements:\*\* 24/);
-  assert.match(formattedStats, /Open Quotes:\*\* 5/);
+  tile(formattedStats, 'Candidates on bench', 45);
+  tile(formattedStats, 'Available now', 32);
+  tile(formattedStats, 'Active submissions', 18);
+  tile(formattedStats, 'Placements this month', 3);
+  tile(formattedStats, 'Successful placements', 24);
+  tile(formattedStats, 'Open quotes', 5);
 
   // Error handling
   const errorFormatted = formatDashboardStats(null);

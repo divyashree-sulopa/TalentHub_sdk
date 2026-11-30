@@ -1354,8 +1354,8 @@ test('candidate matching uses HirePool match scores and excludes applications an
     notes: result.notes
   }]);
   assert.ok(message.indexOf('88%') < message.indexOf('72%'));
-  assert.match(message, /Unavailable \(not provided\)/);
-  assert.match(message, /HirePool match:/);
+  assert.match(message, /% match"/);
+  assert.match(message, /"title":"Lower Match"/);
   assert.doesNotMatch(message, /Application status|Screening:/i);
   assert.match(message, /HirePool’s candidate matching endpoint/);
   assert.doesNotMatch(message, /99%|job-applied|pending-screening-application/);

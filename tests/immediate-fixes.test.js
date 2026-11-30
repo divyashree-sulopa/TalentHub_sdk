@@ -246,7 +246,7 @@ test('Response Formatting: Eliminates raw JSON and formats structured cards', ()
   const formattedCandidates = formatCandidatesList(candidatesData);
   assert.ok(formattedCandidates.includes('Amit Sharma'));
   assert.ok(formattedCandidates.includes('Senior DevOps Specialist'));
-  assert.ok(formattedCandidates.includes('7 years'));
+  assert.ok(formattedCandidates.includes('7 yrs exp'));
   assert.ok(!formattedCandidates.includes('{"first_name":')); // No raw JSON!
 
   // 3. Dashboard stats formatting
@@ -257,8 +257,8 @@ test('Response Formatting: Eliminates raw JSON and formats structured cards', ()
     placements: 8
   };
   const formattedStats = formatDashboardStats(stats);
-  assert.ok(formattedStats.includes('Total Candidates') && formattedStats.includes('42'));
-  assert.ok(formattedStats.includes('Active Jobs') && formattedStats.includes('12'));
+  assert.ok(formattedStats.includes('{"label":"Candidates on bench","value":"42"'));
+  assert.ok(formattedStats.includes('{"label":"Open jobs","value":"12"'));
 
   // 4. finalizeHirePoolResponse strips internal operation IDs
   const rawTextWithOpId = 'Confirmed write API operation create_job_api_v1_jobs_post successfully.';
