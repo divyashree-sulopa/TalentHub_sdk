@@ -2591,6 +2591,135 @@
   outline: none;
 }
 
+/* Entrance animations: each reply floats up, then its buttons and cards follow one by one.
+   Nothing plays while the chat is closed (it plays when opened), history from earlier in
+   the visit never replays, and typing shows everything at once (.ai-no-anim). */
+.ai-message-row {
+  animation: ai-float-up 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.ai-quick-reply {
+  animation: ai-float-up 0.4s cubic-bezier(0.34, 1.4, 0.64, 1) backwards;
+  animation-delay: calc(var(--ai-base-delay, 0ms) + var(--ai-i, 0) * var(--ai-step, 90ms));
+}
+
+.ai-role-card {
+  animation: ai-float-up 0.42s cubic-bezier(0.34, 1.4, 0.64, 1) backwards;
+  animation-delay: calc(var(--ai-base-delay, 0ms) + var(--ai-i, 0) * var(--ai-step, 110ms));
+}
+
+.ai-profile-progress {
+  animation: ai-float-up 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: 220ms;
+}
+
+.ai-widget-container:not(.is-open) .ai-message-row,
+.ai-widget-container:not(.is-open) .ai-quick-reply,
+.ai-widget-container:not(.is-open) .ai-role-card,
+.ai-widget-container:not(.is-open) .ai-profile-progress {
+  animation-play-state: paused;
+}
+
+.ai-no-anim,
+.ai-no-anim * {
+  animation: none !important;
+}
+
+@keyframes ai-float-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Cards and buttons react to the pointer and to taps. */
+.ai-role-card {
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, opacity 0.2s ease;
+}
+
+.ai-role-card-chevron {
+  transition: transform 0.18s ease;
+}
+
+@media (hover: hover) {
+  .ai-role-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+  }
+
+  .ai-role-card:hover .ai-role-card-icon {
+    animation: ai-icon-bounce 0.45s ease;
+  }
+
+  .ai-role-card:hover .ai-role-card-chevron {
+    transform: translateX(3px);
+  }
+}
+
+.ai-role-card:active {
+  transform: scale(0.98);
+}
+
+.ai-quick-reply {
+  transition: transform 0.15s ease, background-color 0.18s ease, color 0.18s ease, opacity 0.2s ease;
+}
+
+.ai-quick-reply:active {
+  transform: scale(0.96);
+}
+
+/* The choice lights up; the other options fade away before it is sent. */
+.ai-role-card.is-picked {
+  background: var(--ai-primary);
+  border-color: var(--ai-primary);
+  transform: scale(1.02);
+}
+
+.ai-role-card.is-picked .ai-role-card-title,
+.ai-role-card.is-picked .ai-role-card-subtitle,
+.ai-role-card.is-picked .ai-role-card-chevron {
+  color: var(--ai-primary-contrast);
+}
+
+.ai-role-card.is-picked .ai-role-card-icon {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.ai-quick-reply.is-picked {
+  background: var(--ai-primary);
+  border-color: var(--ai-primary);
+  color: var(--ai-primary-contrast);
+}
+
+.ai-role-cards.is-leaving > :not(.is-picked),
+.ai-quick-replies.is-leaving > :not(.is-picked) {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+
+@keyframes ai-icon-bounce {
+  0%, 100% { transform: none; }
+  40% { transform: translateY(-3px) scale(1.08); }
+  70% { transform: translateY(1px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-message-row,
+  .ai-quick-reply,
+  .ai-role-card,
+  .ai-role-card-icon,
+  .ai-profile-progress {
+    animation: none !important;
+  }
+
+  .ai-role-card,
+  .ai-role-card:hover,
+  .ai-role-card.is-picked,
+  .ai-role-card-chevron {
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
 /* Phones: the chat is a floating card (a gap on every side, the page dimmed behind it).
    It fits the part of the screen that is visible, so the keyboard and the browser's own
    bars never cover the message box. The round launcher hides while the chat is open. */

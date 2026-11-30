@@ -433,6 +433,8 @@ export class AssistantWidgetUI {
 
     // Input form & textarea auto-grow
     this.textarea.addEventListener('input', () => {
+      // Typing shows anything still animating in at once.
+      if (this.textarea.value) this._finishEntranceAnimations();
       this.textarea.style.height = 'auto';
       this.textarea.style.height = Math.min(this.textarea.scrollHeight, 120) + 'px';
       this.sendBtn.disabled = !this.textarea.value.trim() || this.isGenerating;
@@ -603,6 +605,8 @@ export class AssistantWidgetUI {
         this._renderQuickReplies(this.messagesList.lastElementChild, last.quickReplies);
       }
       const welcomeRowIndex = this.messages.findIndex(m => m.appWelcome);
+      // History from earlier in this visit appears as it was, without entrance animations.
+      this.messagesList.querySelectorAll('.ai-message-row').forEach(row => row.classList.add('ai-no-anim'));
       if (welcomeRowIndex >= 0 && this.messagesList.children[welcomeRowIndex]) {
         this.messagesList.children[welcomeRowIndex].dataset.appWelcome = '1';
         this.container?.classList.add('ai-chat-welcome');
@@ -813,9 +817,57 @@ export class AssistantWidgetUI {
   /** Website bot: welcome, introduce HirePool, and ask what the visitor needs. */
   _maybeShowWebsiteWelcome() {
     const welcome = this.options?.behavior?.welcome;
-    if (this.options?.surface !== 'website' || !welcome?.message || this.messages.length > 0) return;
-    this._postLocalAssistantMessage(welcome.message, welcome.quickReplies || [], { roleCards: welcome.roleCards });
-    this._idleNudge?.onAssistantMessage('welcome');
+    if (this.options?.surface !== 'website' || !welcome?.message || this.messages.length > 0 || this._welcomeTimer) return;
+    const post = () => {
+      clearTimeout(this._welcomeTimer);
+      this._welcomeTimer = null;
+      this._flushWelcome = null;
+      if (this.streamingIndicator && !this.isGenerating) this.streamingIndicator.style.display = 'none';
+      if (this.messages.length > 0) return;
+      // First open: the welcome, a 2-second pause, then each button floats up 1 second apart.
+      const timing = this._introTiming ? { firstDelayMs: 2000, stepMs: 1000 } : null;
+      this._introTiming = false;
+      this._postLocalAssistantMessage(welcome.message, welcome.quickReplies || [], { roleCards: welcome.roleCards, timing });
+      this._idleNudge?.onAssistantMessage('welcome');
+    };
+    // First time the chat opens in this visit: the bot "types" for a moment, then the
+    // welcome floats up followed by its buttons and cards. Later opens show it at once.
+    if (!this._shouldPlayIntro()) {
+      post();
+      return;
+    }
+    this._introTiming = true;
+    if (this.streamingIndicator) {
+      this.streamingIndicator.style.display = 'flex';
+      this._scrollToBottom();
+    }
+    this._flushWelcome = post;
+    this._welcomeTimer = setTimeout(post, 650);
+  }
+
+  /** Play the opening animation only once per visit, and never with "reduce motion" on. */
+  _shouldPlayIntro() {
+    if (typeof window === 'undefined' || this._prefersReducedMotion()) return false;
+    const key = 'hirepool-assistant:intro-played';
+    try {
+      if (window.sessionStorage.getItem(key) === '1') return false;
+      window.sessionStorage.setItem(key, '1');
+    } catch {}
+    return true;
+  }
+
+  _prefersReducedMotion() {
+    try {
+      return Boolean(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The user started typing: show anything still animating in at once. */
+  _finishEntranceAnimations() {
+    this._flushWelcome?.();
+    this.messagesList?.querySelectorAll('.ai-message-row:not(.ai-no-anim)').forEach(row => row.classList.add('ai-no-anim'));
   }
 
   /**
@@ -823,7 +875,7 @@ export class AssistantWidgetUI {
    * follow-up). It is kept in this tab's history but never sent to the server.
    * A follow-up replaces the previous unanswered follow-up instead of stacking.
    */
-  _postLocalAssistantMessage(text, quickReplies = [], { roleCards = null, nudge = false } = {}) {
+  _postLocalAssistantMessage(text, quickReplies = [], { roleCards = null, nudge = false, timing = null } = {}) {
     // A plain follow-up keeps the buttons the visitor has not used yet.
     if (!nudge || (Array.isArray(quickReplies) && quickReplies.length)) this._clearQuickReplies();
     const previous = this.messages[this.messages.length - 1];
@@ -834,9 +886,17 @@ export class AssistantWidgetUI {
     const row = this._renderMessageBubble('assistant', text, true);
     // Order under the welcome: quick-reply buttons first, then the role cards.
     const replies = Array.isArray(quickReplies) ? quickReplies.filter(r => typeof r === 'string' && r.trim()).slice(0, 5) : [];
-    if (replies.length) this._renderQuickReplies(row, replies);
+    // Buttons, then cards, one after another (cards continue the count after the buttons).
+    const firstDelayMs = timing?.firstDelayMs ?? 220;
+    const stepMs = timing?.stepMs ?? 90;
+    if (replies.length) this._renderQuickReplies(row, replies, { baseDelayMs: firstDelayMs, stepMs });
     const cards = Array.isArray(roleCards) ? roleCards.filter(c => c?.title && c?.prompt).slice(0, 4) : [];
-    if (cards.length) this._renderRoleCards(row, cards);
+    if (cards.length) {
+      this._renderRoleCards(row, cards, {
+        baseDelayMs: firstDelayMs + replies.length * stepMs + (timing ? 0 : 120),
+        stepMs: timing ? stepMs : 110
+      });
+    }
     this.messages.push({
       role: 'assistant',
       content: text,
@@ -869,7 +929,7 @@ export class AssistantWidgetUI {
   }
 
   /** Website welcome: large tappable cards for job seekers, companies, and agencies. */
-  _renderRoleCards(row, cards) {
+  _renderRoleCards(row, cards, { baseDelayMs = 150, stepMs = 110 } = {}) {
     if (!row || !Array.isArray(cards) || !cards.length) return;
     const icons = {
       search: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.96 12.05l4.25 4.24-1.42 1.42-4.24-4.25A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"/></svg>',
@@ -891,10 +951,13 @@ export class AssistantWidgetUI {
     group.className = 'ai-role-cards';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Choose what brings you here');
-    for (const card of cards) {
+    group.style.setProperty('--ai-base-delay', `${Math.max(0, baseDelayMs)}ms`);
+    group.style.setProperty('--ai-step', `${Math.max(0, stepMs)}ms`);
+    cards.forEach((card, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'ai-role-card';
+      button.style.setProperty('--ai-i', String(index));
       button.innerHTML = `
         <span class="ai-role-card-icon">${icons[card.icon] || icons.briefcase}</span>
         <span class="ai-role-card-text">
@@ -904,13 +967,25 @@ export class AssistantWidgetUI {
         <span class="ai-role-card-chevron">${chevron}</span>
       `;
       button.addEventListener('click', () => {
-        this._clearRoleCards();
-        this._clearQuickReplies();
-        if (typeof card.onSelect === 'function') card.onSelect();
-        else void this.sendMessage(card.prompt);
+        if (group.dataset.picked) return;
+        group.dataset.picked = '1';
+        const go = () => {
+          this._clearRoleCards();
+          this._clearQuickReplies();
+          if (typeof card.onSelect === 'function') card.onSelect();
+          else void this.sendMessage(card.prompt);
+        };
+        // The chosen card lights up and the other options fade away, then the choice is sent.
+        if (this._prefersReducedMotion()) {
+          go();
+          return;
+        }
+        button.classList.add('is-picked');
+        this.messagesList?.querySelectorAll('.ai-role-cards, .ai-quick-replies').forEach(el => el.classList.add('is-leaving'));
+        setTimeout(go, 240);
       });
       group.appendChild(button);
-    }
+    });
     // Cards sit right under the welcome text, before any quick replies.
     row.appendChild(group);
     this._scrollToBottom();
@@ -920,23 +995,37 @@ export class AssistantWidgetUI {
     this.messagesList?.querySelectorAll('.ai-role-cards').forEach(el => el.remove());
   }
 
-  _renderQuickReplies(row, replies) {
+  _renderQuickReplies(row, replies, { baseDelayMs = 180, stepMs = 90 } = {}) {
     if (!row) return;
     const container = document.createElement('div');
     container.className = 'ai-quick-replies';
     container.setAttribute('role', 'group');
     container.setAttribute('aria-label', 'Suggested replies');
-    for (const reply of replies) {
+    container.style.setProperty('--ai-base-delay', `${Math.max(0, baseDelayMs)}ms`);
+    container.style.setProperty('--ai-step', `${Math.max(0, stepMs)}ms`);
+    replies.forEach((reply, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'ai-quick-reply';
+      button.style.setProperty('--ai-i', String(index));
       button.textContent = reply;
       button.addEventListener('click', () => {
-        this._clearQuickReplies();
-        void this.sendMessage(reply);
+        if (container.dataset.picked) return;
+        container.dataset.picked = '1';
+        const go = () => {
+          this._clearQuickReplies();
+          void this.sendMessage(reply);
+        };
+        if (this._prefersReducedMotion()) {
+          go();
+          return;
+        }
+        button.classList.add('is-picked');
+        this.messagesList?.querySelectorAll('.ai-quick-replies, .ai-role-cards').forEach(el => el.classList.add('is-leaving'));
+        setTimeout(go, 200);
       });
       container.appendChild(button);
-    }
+    });
     row.appendChild(container);
     this._scrollToBottom();
   }
@@ -4019,6 +4108,8 @@ export class AssistantWidgetUI {
     if (!trimmed || this.isGenerating) return;
     // A short label for long generated requests (e.g. a job built from an uploaded description).
     const shown = typeof displayText === 'string' && displayText.trim() ? displayText.trim() : trimmed;
+    // A welcome still "typing" appears before the user's message.
+    this._flushWelcome?.();
 
     try {
       await this._assertDocumentContextAvailable();
