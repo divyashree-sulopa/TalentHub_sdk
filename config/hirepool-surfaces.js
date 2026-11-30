@@ -176,6 +176,8 @@ export const HIREPOOL_SURFACE_CONFIG = Object.freeze({
       }),
       signupEnabled: true,
       loginMode: 'redirect',
+      // Voice: a mic before Send; spoken questions get spoken answers (English only).
+      voice: Object.freeze({ enabled: true }),
       // Helpful moments: a bubble when it is useful (never on top of an open chat or a conversation).
       moments: Object.freeze({
         pages: Object.freeze([

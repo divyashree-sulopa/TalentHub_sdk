@@ -1724,6 +1724,162 @@
 
 .ai-theme-hirepool .ai-footer-note { display: none; }
 
+/* Website voice: mic button before Send, "Listening" note, "Spoken" label, "Speaking" pill */
+.ai-mic-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ai-text-muted);
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.2s ease;
+}
+
+.ai-mic-btn:hover {
+  background: var(--ai-bg);
+  color: #3f6212;
+}
+
+.ai-mic-btn:focus-visible {
+  outline: 2px solid var(--ai-primary);
+  outline-offset: 2px;
+}
+
+.ai-mic-btn svg {
+  width: 19px;
+  height: 19px;
+  fill: currentColor;
+}
+
+.ai-mic-btn.is-listening,
+.ai-mic-btn.is-listening:hover {
+  background: #ef4444;
+  color: #ffffff;
+  animation: ai-mic-pulse 1.4s ease-out infinite;
+}
+
+@keyframes ai-mic-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+  100% { box-shadow: 0 0 0 9px rgba(239, 68, 68, 0); }
+}
+
+.ai-voice-status {
+  font-size: 12px;
+  color: #b91c1c;
+  padding: 0 6px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-voice-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex-shrink: 0;
+}
+
+.ai-voice-status.is-error {
+  color: var(--ai-text-muted);
+}
+
+.ai-voice-status.is-error::before {
+  display: none;
+}
+
+.ai-voice-status[hidden] {
+  display: none;
+}
+
+.ai-spoken-tag {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--ai-text-muted);
+}
+
+.ai-spoken-tag svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.ai-speaking-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #d9f99d;
+  background: #f7fee7;
+  color: #3f6212;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ai-speaking-pill:hover {
+  background: #ecfccb;
+}
+
+.ai-speaking-pill:focus-visible {
+  outline: 2px solid var(--ai-primary);
+  outline-offset: 2px;
+}
+
+.ai-speaking-pill > svg {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+}
+
+.ai-speaking-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.ai-speaking-bars i {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: #65a30d;
+  transform-origin: bottom;
+  animation: ai-speaking-bar 0.9s ease-in-out infinite;
+}
+
+.ai-speaking-bars i:nth-child(2) { animation-delay: 0.15s; }
+.ai-speaking-bars i:nth-child(3) { animation-delay: 0.3s; }
+.ai-speaking-bars i:nth-child(4) { animation-delay: 0.45s; }
+
+@keyframes ai-speaking-bar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-mic-btn.is-listening,
+  .ai-speaking-bars i {
+    animation: none !important;
+  }
+}
+
 /* Website: account buttons. A bar before the chat starts, header pills after. */
 .ai-auth-bar,
 .ai-header-signin,

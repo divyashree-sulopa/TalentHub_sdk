@@ -59,6 +59,10 @@ export const AssistantConfigSchema = z.object({
       momentDelayMs: z.number().int().min(1000).max(120000).optional(),
       profileReminderDelayMs: z.number().int().min(1000).max(120000).optional()
     }).optional(),
+    // Website: speak a question and hear the answer (English, browser speech, no keys).
+    voice: z.object({
+      enabled: z.boolean().default(false)
+    }).optional(),
     loginMode: z.enum(['redirect', 'popup', 'none']).optional(),
     appLoginUrl: z.string().url().max(500).optional(),
     welcome: z.object({

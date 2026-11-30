@@ -11,6 +11,7 @@ import {
 } from './moments.js';
 import { IdleNudgeController, pickIdleNudge } from './idle-nudge.js';
 import { describeAssistantError } from './error-messages.js';
+import { VoiceInput, VoiceOutput, describeVoiceError, isVoiceSupported, textForSpeech } from './voice.js';
 import {
   formatHirePoolResumeSize,
   HIREPOOL_RESUME_STATES,
@@ -40,6 +41,7 @@ const ICONS = {
   refresh: `<svg viewBox="0 0 24 24"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>`,
   send: `<svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>`,
   stop: `<svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>`,
+  mic: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>`,
   copy: `<svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>`,
   check: `<svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`,
   attachment: `<svg viewBox="0 0 24 24"><path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5a2.5 2.5 0 0 1 5 0v10.5c0 .83-.67 1.5-1.5 1.5s-1.5-.67-1.5-1.5V6H9v9.5a3 3 0 0 0 6 0V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/></svg>`
@@ -164,6 +166,7 @@ export class AssistantWidgetUI {
       // The welcome is a real chat message on the website, so the static box is hidden.
       this.container.classList.add('ai-chat-welcome');
     }
+    this._setupVoice();
     this._setupIdleNudges();
     this._setupAutoOpen();
   }
@@ -188,6 +191,7 @@ export class AssistantWidgetUI {
     for (const unsubscribe of this._idleNudgeUnsubscribes || []) unsubscribe();
     this._idleNudgeUnsubscribes = [];
     this._hideTeaser();
+    this._stopVoice();
     if (this.abortController) {
       this.abortController.abort();
     }
@@ -458,9 +462,11 @@ export class AssistantWidgetUI {
     });
 
     // Input form & textarea auto-grow
-    this.textarea.addEventListener('input', () => {
+    this.textarea.addEventListener('input', (event) => {
       // Typing shows anything still animating in at once.
       if (this.textarea.value) this._finishEntranceAnimations();
+      // Typing (not the mic filling the box) stops any reply being read aloud.
+      if (event?.isTrusted) this._stopSpeaking?.();
       this.textarea.style.height = 'auto';
       this.textarea.style.height = Math.min(this.textarea.scrollHeight, 120) + 'px';
       this.sendBtn.disabled = !this.textarea.value.trim() || this.isGenerating;
@@ -624,7 +630,8 @@ export class AssistantWidgetUI {
     if (Array.isArray(savedMessages) && savedMessages.length > 0) {
       this.messages = savedMessages;
       this.messages.forEach(msg => {
-        this._renderMessageBubble(msg.role, msg.content, false, msg.action);
+        const restoredRow = this._renderMessageBubble(msg.role, msg.content, false, msg.action);
+        if (msg.role === 'user' && msg.spoken) this._addSpokenTag(restoredRow);
       });
       const last = this.messages[this.messages.length - 1];
       if (last?.role === 'assistant' && Array.isArray(last.quickReplies) && last.quickReplies.length) {
@@ -827,6 +834,7 @@ export class AssistantWidgetUI {
     this.container.classList.remove('is-open');
     this.launcherBtn.setAttribute('aria-expanded', 'false');
     this._watchVisibleViewport(false);
+    this._stopVoice();
     this._persistState();
     this.events.emit('close');
 
@@ -2060,6 +2068,7 @@ export class AssistantWidgetUI {
     this.storage.clear();
     this._persistState();
     this._setGenerating(false);
+    this._stopVoice();
     this.events.emit('conversation:cleared');
     this.textarea.focus();
     return true;
@@ -2088,6 +2097,7 @@ export class AssistantWidgetUI {
     this.setGreeting(this._initialGreeting || '', this._initialSuggestedPrompts || []);
     this._persistState();
     this._setGenerating(false);
+    this._stopVoice();
     this.events.emit('conversation:cleared');
   }
 
@@ -3512,6 +3522,145 @@ export class AssistantWidgetUI {
     this.documentUploadController = null;
   }
 
+  /**
+   * Website voice (English): a mic button before Send. Spoken questions go to the chat like
+   * typed ones; only their replies are read aloud. Dashboards never get the mic.
+   */
+  _setupVoice() {
+    if (this.options?.surface !== 'website' || this.options?.behavior?.voice?.enabled !== true) return;
+    if (!isVoiceSupported() || !this.sendBtn || !this.panel) return;
+    this._voiceInput = new VoiceInput();
+    this._voiceOutput = new VoiceOutput();
+
+    const mic = document.createElement('button');
+    mic.type = 'button';
+    mic.className = 'ai-mic-btn';
+    mic.setAttribute('aria-label', 'Speak your question');
+    mic.setAttribute('aria-pressed', 'false');
+    mic.title = 'Speak';
+    mic.innerHTML = ICONS.mic;
+    this.sendBtn.parentNode.insertBefore(mic, this.sendBtn);
+    this.micBtn = mic;
+
+    const status = document.createElement('div');
+    status.className = 'ai-voice-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    status.hidden = true;
+    const form = this.panel.querySelector('.ai-input-form');
+    form.parentNode.insertBefore(status, form);
+    this.voiceStatus = status;
+
+    mic.addEventListener('click', () => this._toggleListening());
+  }
+
+  _setVoiceStatus(text, { error = false, hideAfterMs = 0 } = {}) {
+    if (!this.voiceStatus) return;
+    clearTimeout(this._voiceStatusTimer);
+    this.voiceStatus.textContent = text || '';
+    this.voiceStatus.hidden = !text;
+    this.voiceStatus.classList.toggle('is-error', Boolean(text && error));
+    if (text && hideAfterMs) {
+      this._voiceStatusTimer = setTimeout(() => this._setVoiceStatus(''), hideAfterMs);
+    }
+  }
+
+  _setMicListening(on) {
+    if (!this.micBtn) return;
+    this.micBtn.classList.toggle('is-listening', on);
+    this.micBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    this.micBtn.setAttribute('aria-label', on ? 'Stop listening' : 'Speak your question');
+    this.micBtn.title = on ? 'Stop listening' : 'Speak';
+  }
+
+  _toggleListening() {
+    if (!this._voiceInput) return;
+    if (this._voiceInput.listening) {
+      this._voiceInput.stop();
+      return;
+    }
+    if (this.isGenerating) return;
+    this._stopSpeaking();
+    // Phones only allow speech that starts from a tap, so the reply's voice is readied now.
+    this._voiceOutput.unlock();
+    this._finishEntranceAnimations?.();
+    const typed = this.textarea.value.trim();
+    const fill = (words) => {
+      this.textarea.value = [typed, words].filter(Boolean).join(' ');
+      this.textarea.dispatchEvent(new Event('input'));
+    };
+    const started = this._voiceInput.start({
+      onInterim: fill,
+      onEnd: () => {
+        this._setMicListening(false);
+        this._setVoiceStatus('');
+      },
+      onFinal: (words) => {
+        const message = [typed, words].filter(Boolean).join(' ');
+        if (this.isGenerating) {
+          fill(words);
+          return;
+        }
+        void this.sendMessage(message, { spoken: true });
+      },
+      onError: (code) => {
+        fill('');
+        this._setVoiceStatus(describeVoiceError(code), { error: true, hideAfterMs: 5000 });
+      }
+    });
+    if (started) {
+      this._setMicListening(true);
+      this._setVoiceStatus('Listening… tap the mic to stop');
+    }
+  }
+
+  _addSpokenTag(row) {
+    if (!row || row.querySelector('.ai-spoken-tag')) return;
+    const tag = document.createElement('div');
+    tag.className = 'ai-spoken-tag';
+    tag.innerHTML = `${ICONS.mic}<span>Spoken</span>`;
+    row.appendChild(tag);
+  }
+
+  /** Reads a reply aloud, with a small "Speaking" pill under it that stops it when tapped. */
+  _speakReply(row, markdown) {
+    if (!this._voiceOutput || !this.isOpen) return;
+    const text = textForSpeech(markdown);
+    if (!text) return;
+    this._stopSpeaking();
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'ai-speaking-pill';
+    pill.setAttribute('aria-label', 'Stop reading aloud');
+    pill.innerHTML = `<span class="ai-speaking-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Speaking</span>${ICONS.stop}`;
+    pill.addEventListener('click', () => this._stopSpeaking());
+    if (row) {
+      row.appendChild(pill);
+      this._scrollToBottom();
+    }
+    this._speakingPill = pill;
+    this._voiceOutput.speak(text, {
+      onEnd: () => {
+        if (this._speakingPill === pill) this._speakingPill = null;
+        pill.remove();
+      }
+    });
+  }
+
+  _stopSpeaking() {
+    this._voiceOutput?.stop();
+    this._speakingPill?.remove();
+    this._speakingPill = null;
+  }
+
+  /** Closing, a new chat or unmounting: stop listening and speaking. */
+  _stopVoice() {
+    this._voiceInput?.cancel();
+    this._setMicListening(false);
+    this._setVoiceStatus('');
+    this._stopSpeaking();
+  }
+
   _renderMessageBubble(role, content, animate = true, action = null) {
     const row = document.createElement('div');
     row.className = `ai-message-row ${role}`;
@@ -4129,9 +4278,12 @@ export class AssistantWidgetUI {
     }
   }
 
-  async sendMessage(text, { displayUserMessage = true, displayText = null } = {}) {
+  async sendMessage(text, { displayUserMessage = true, displayText = null, spoken = false } = {}) {
     const trimmed = (text || '').trim();
     if (!trimmed || this.isGenerating) return;
+    // Website voice: only a spoken question gets a spoken answer. Anything new stops the old one.
+    this._stopSpeaking?.();
+    const speakReply = Boolean(spoken && this._voiceOutput);
     // A short label for long generated requests (e.g. a job built from an uploaded description).
     const shown = typeof displayText === 'string' && displayText.trim() ? displayText.trim() : trimmed;
     // A welcome still "typing" appears before the user's message.
@@ -4150,8 +4302,9 @@ export class AssistantWidgetUI {
     this.textarea.style.height = 'auto';
 
     if (displayUserMessage) {
-      this.messages.push({ role: 'user', content: shown });
-      this._renderMessageBubble('user', shown);
+      this.messages.push(speakReply ? { role: 'user', content: shown, spoken: true } : { role: 'user', content: shown });
+      const userRow = this._renderMessageBubble('user', shown);
+      if (speakReply) this._addSpokenTag(userRow);
       this._persistState();
     }
     this.events.emit('message:sent', {
@@ -4333,13 +4486,14 @@ export class AssistantWidgetUI {
 
             if (!assistantBubbleRow) {
               this.streamingIndicator.style.display = 'none';
-              this._renderMessageBubble('assistant', finalText, true, detectedAction);
+              assistantBubbleRow = this._renderMessageBubble('assistant', finalText, true, detectedAction);
             } else {
               assistantBubbleContent.innerHTML = parseMarkdown(finalText);
               if (detectedAction) {
                 this._renderActionCard(assistantBubbleContent, detectedAction);
               }
             }
+            if (speakReply) this._speakReply(assistantBubbleRow, finalText);
 
             this.messages.push({ role: 'assistant', content: finalText, action: detectedAction || undefined });
             this._persistState();
