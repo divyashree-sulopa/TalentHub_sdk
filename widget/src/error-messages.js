@@ -56,6 +56,16 @@ export function describeAssistantError(error, context = {}) {
     };
   }
 
+  if (code === 'AI_BUSY') {
+    return {
+      kind: 'busy',
+      message: "I'm answering a lot of questions right now. Please try again in a moment.",
+      retry: 'manual',
+      recover: null,
+      retryAfterMs: 8000
+    };
+  }
+
   if (status === 429 || code === 'RATE_LIMIT_EXCEEDED') {
     return {
       kind: 'rate-limited',

@@ -621,7 +621,7 @@ test('Employer Workflow 7: Visitor onboarding for recruiters and Employer signup
   assert.ok(signupRes.body.action, 'Should include signup action');
   assert.equal(signupRes.body.action.action, 'hirepool_signup');
   assert.equal(signupRes.body.action.parameters?.role, 'client');
-  assert.match(signupRes.body.text, /client/i);
+  assert.match(signupRes.body.text, /Registering your company/i);
 
   // 5. Unverified login claim ("I'm logged in") does not produce a false success claim
   const claimRes = await request(app)

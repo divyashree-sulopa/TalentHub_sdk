@@ -278,7 +278,7 @@ export class GeminiProvider extends BaseAIProvider {
   /**
    * Non-streaming chat generation
    */
-  async chat({ messages, systemInstruction, tools, temperature = 0.7, maxTokens = 2048, signal }) {
+  async chat({ messages, systemInstruction, tools, toolChoice = null, temperature = 0.7, maxTokens = 2048, signal }) {
     if (!this.apiKey) {
       throw new Error('GEMINI_API_KEY is missing. Configure GEMINI_API_KEY in the server environment.');
     }
@@ -293,7 +293,7 @@ export class GeminiProvider extends BaseAIProvider {
     const geminiTools = toGeminiTools(tools);
     if (geminiTools) {
       body.tools = geminiTools;
-      body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
+      body.toolConfig = { functionCallingConfig: { mode: toolChoice === 'required' ? 'ANY' : 'AUTO' } };
     }
 
     if (systemInstruction) {
@@ -330,7 +330,7 @@ export class GeminiProvider extends BaseAIProvider {
   /**
    * Streaming chat generation using Server-Sent Events
    */
-  async chatStream({ messages, systemInstruction, tools, temperature = 0.7, maxTokens = 2048, onChunk, signal }) {
+  async chatStream({ messages, systemInstruction, tools, toolChoice = null, temperature = 0.7, maxTokens = 2048, onChunk, signal }) {
     if (!this.apiKey) {
       throw new Error('GEMINI_API_KEY is missing. Configure GEMINI_API_KEY in the server environment.');
     }
@@ -345,7 +345,7 @@ export class GeminiProvider extends BaseAIProvider {
     const geminiTools = toGeminiTools(tools);
     if (geminiTools) {
       body.tools = geminiTools;
-      body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
+      body.toolConfig = { functionCallingConfig: { mode: toolChoice === 'required' ? 'ANY' : 'AUTO' } };
     }
 
     if (systemInstruction) {

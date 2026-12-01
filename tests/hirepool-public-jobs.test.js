@@ -83,7 +83,7 @@ test('results read like the agreed conversation and end by offering the account'
 
 test('an empty search is honest and still offers the account', () => {
   const text = formatPublicJobResults({ jobs: [], total: 0, relaxed: null, criteria: { query: 'Java developer', location: 'Pune', workMode: null } });
-  assert.match(text, /couldn't find an open \*\*Java developer\*\* role on HirePool right now in Pune/);
+  assert.match(text, /couldn't find an open \*\*Java developer\*\* role \(in Pune\) on HirePool right now/);
   assert.match(text, /create your account now\?/);
 });
 
@@ -104,7 +104,9 @@ test('the tool only accepts a role, a location, and a known work mode', () => {
   const { parameterSchema } = createPublicJobSearchAction();
   assert.equal(parameterSchema.safeParse({ query: 'React developer', work_mode: 'hybrid' }).success, true);
   assert.equal(parameterSchema.safeParse({ query: 'React developer', work_mode: 'anywhere' }).success, false);
-  assert.equal(parameterSchema.safeParse({ location: 'Pune' }).success, false);
+  // A role is optional: "any openings in Pune?" lists what is open there.
+  assert.equal(parameterSchema.safeParse({ location: 'Pune' }).success, true);
+  assert.equal(parameterSchema.safeParse({ query: 'React', extra: 1 }).success, false);
   assert.equal(parameterSchema.safeParse({ query: 'x'.repeat(200) }).success, false);
 });
 
@@ -228,7 +230,7 @@ test('"any" / "anywhere" as a location means no location filter (no "in any." in
     return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
   const result = await searchPublicHirePoolJobs({ query: 'software developer', location: 'any' }, { fetchImpl, env: {} });
-  assert.deepEqual(seen, [null], 'no location filter sent');
+  assert.deepEqual(seen, [null, null], 'no location filter sent (then the latest openings are checked)');
   assert.equal(result.criteria.location, null);
   const text = formatPublicJobResults(result);
   assert.doesNotMatch(text, /\bin any\b/i);

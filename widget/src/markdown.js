@@ -149,6 +149,18 @@ export function parseMarkdown(text) {
 
   // Step 8: Links (sanitized with target and rel)
   md = md.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  // Plain web addresses and email addresses become links too ("hi@hirepool.ai",
+  // "https://hirepool.ai/contact"), but never inside a link that is already there.
+  md = md.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/).map(part => (part.startsWith('<a') ? part : part
+    .replace(/(^|[\s(>])(https?:\/\/[^\s<"]*[^\s<".,!?;:)'])/g, (match, before, found) => {
+      // Stop at escaped symbols (&quot; &lt; &gt; &#39;) so they stay outside the link.
+      const cut = found.search(/&(?:quot|lt|gt|#39|amp;(?:quot|lt|gt));/);
+      const url = (cut === -1 ? found : found.slice(0, cut)).replace(/[.,!?;:)']+$/, '');
+      if (!/^https?:\/\/[^/\s]+/.test(url)) return match;
+      return `${before}<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${found.slice(url.length)}`;
+    })
+    .replace(/(^|[\s(>:])([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w@])/g, '$1<a href="mailto:$2">$2</a>')
+  )).join('');
 
   // Step 9: Paragraphs and line breaks
   // Convert double newlines to paragraph breaks

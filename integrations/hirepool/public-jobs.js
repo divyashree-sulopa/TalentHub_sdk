@@ -23,20 +23,20 @@ export function createPublicJobSearchAction() {
   return {
     name: HIREPOOL_JOB_SEARCH_ACTION,
     title: 'Search HirePool jobs',
-    description: 'Search open jobs on HirePool (public listings from verified companies). Call this once a job seeker has told you the kind of role they want; include location and work mode when they gave them.',
+    description: 'Search open jobs on HirePool (public listings from verified companies). Call this whenever a job seeker asks about jobs or openings, even without naming a role (leave query empty to show the latest openings). Fill query, location and work_mode only with what the visitor actually said; never guess a role or a city.',
     parameters: {
-      query: 'Role or main skill the visitor is looking for, e.g. "React developer".',
-      location: 'Optional city or region the visitor prefers, e.g. "Bengaluru".',
-      work_mode: 'Optional: remote, hybrid, or onsite.'
+      query: 'Optional role or skill exactly as the visitor said it. Leave empty if they did not name one.',
+      location: 'Optional city the visitor named. Leave empty if they did not name one; never assume a city.',
+      work_mode: 'Optional: remote, hybrid, or onsite, only if the visitor said so.'
     },
     parameterSchema: z.object({
-      query: z.string().trim().min(2).max(100).describe('Role or main skill, e.g. "React developer".'),
-      location: z.string().trim().max(100).optional().describe('City or region, e.g. "Bengaluru".'),
-      work_mode: z.enum(WORK_MODES).optional().describe('remote, hybrid, or onsite.')
+      query: z.string().trim().max(100).optional().describe('Role or skill the visitor named; empty if none.'),
+      location: z.string().trim().max(100).optional().describe('City the visitor named; empty if none.'),
+      work_mode: z.enum(WORK_MODES).optional().describe('remote, hybrid, or onsite, only if the visitor said it.')
     }).strict(),
     risk: 'read',
     requiresConfirmation: false,
-    promptGuideline: 'Use this to show real open roles. Never list or describe jobs yourself; the search results are shown to the visitor directly.',
+    promptGuideline: 'Use this to show real open roles, also for general questions like "any openings?" (no query). Never invent a role or city the visitor did not mention. Never list or describe jobs yourself; the search results are shown to the visitor directly.',
     metadata: { hirePoolPublicJobs: true }
   };
 }
@@ -105,6 +105,97 @@ export function isPlaceholderLocation(value) {
 }
 
 /**
+ * The AI's search arguments with empty or unknown values removed, so `{"work_mode": ""}` or
+ * `{"location": null}` means "not given" instead of failing the check and skipping the search.
+ */
+export function cleanJobSearchArguments(raw) {
+  const args = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const cleaned = {};
+  for (const key of ['query', 'location']) {
+    if (typeof args[key] === 'string' && args[key].trim()) cleaned[key] = args[key].trim().slice(0, 100);
+  }
+  const mode = typeof args.work_mode === 'string' ? args.work_mode.trim().toLowerCase().replace(/[\s_-]+/g, '') : '';
+  if (WORK_MODES.includes(mode)) cleaned.work_mode = mode;
+  return cleaned;
+}
+
+// Words that say "a job" without naming one ("any IT job", "fresher roles", "remote work").
+const GENERIC_JOB_WORDS = new Set([
+  'job', 'jobs', 'role', 'roles', 'opening', 'openings', 'opportunity', 'opportunities', 'position', 'positions',
+  'vacancy', 'vacancies', 'work', 'career', 'careers', 'employment', 'hiring', 'any', 'all', 'some', 'new', 'latest',
+  'current', 'available', 'open', 'good', 'best', 'suitable', 'matching', 'my', 'skills', 'skill', 'it', 'the', 'a', 'an',
+  'for', 'in', 'of', 'and', 'or', 'with', 'fresher', 'freshers', 'entry', 'level', 'graduate', 'graduates',
+  'remote', 'hybrid', 'onsite', 'on-site', 'wfh', 'home', 'from', 'office', 'full-time', 'fulltime', 'part-time',
+  'contract', 'experience', 'experienced', 'years', 'year', 'lpa', 'salary', 'near', 'me'
+]);
+const CITY_ALIASES = [['bengaluru', 'bangalore'], ['mumbai', 'bombay'], ['chennai', 'madras'], ['gurugram', 'gurgaon'], ['kolkata', 'calcutta']];
+
+function wordsOf(text) {
+  return String(text || '').toLowerCase().split(/[^a-z0-9+#.-]+/).map(w => w.replace(/^[.-]+|[.-]+$/g, '')).filter(Boolean);
+}
+
+function saidByVisitor(word, visitorText) {
+  const stem = word.length > 5 ? word.slice(0, 5) : word;
+  const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}`, 'i').test(visitorText);
+}
+
+/**
+ * Keep only search filters the visitor actually asked for. The AI sometimes fills a missing
+ * role or city with a guess ("software developer", "Bengaluru"); those are dropped, so a
+ * general "any openings?" shows the latest jobs instead of "no software developer roles".
+ * @param {{query?: string, location?: string, work_mode?: string}} args
+ * @param {string[]} visitorMessages the visitor's latest messages (newest last)
+ */
+export function groundJobSearchCriteria(args = {}, visitorMessages = []) {
+  const visitorText = visitorMessages.filter(m => typeof m === 'string').join('\n').toLowerCase();
+  if (!visitorText.trim()) return { ...args };
+  const grounded = {};
+
+  // Search with the visitor's own words ("software jobs" -> "software", not a guessed "software engineer").
+  // Numbers ("above 5 LPA") are not a role.
+  const queryText = cleanText(args.query, 100);
+  const meaningful = queryText.split(/[^A-Za-z0-9+#.]+/).filter(Boolean).filter(w => {
+    const lower = w.toLowerCase().replace(/^[.-]+|[.-]+$/g, '');
+    return lower && !/^\d+(?:\.\d+)?$/.test(lower) && !GENERIC_JOB_WORDS.has(lower);
+  });
+  const said = meaningful.filter(w => saidByVisitor(w.toLowerCase(), visitorText));
+  if (said.length && said.length === meaningful.length) {
+    // Every word came from the visitor: keep their wording ("AI/ML engineer", "React developer"),
+    // minus filler like "jobs" or "fresher".
+    grounded.query = queryText.split(/\s+/)
+      .filter(token => token.split(/[^A-Za-z0-9+#.]+/).some(part => meaningful.includes(part)))
+      .join(' ');
+  } else if (said.length) {
+    grounded.query = said.join(' ');
+  }
+
+  const location = cleanText(args.location, 100);
+  if (location && !isPlaceholderLocation(location)) {
+    if (/^(?:remote|wfh|work\s+from\s+home)$/i.test(location)) {
+      if (/\b(?:remote|wfh|work\s+from\s+home)\b/i.test(visitorText)) grounded.work_mode = 'remote';
+    } else {
+      const cityWords = wordsOf(location).filter(w => w.length > 2 && !['india', 'city', 'area'].includes(w));
+      const named = cityWords.some(w => {
+        const aliases = CITY_ALIASES.find(group => group.includes(w)) || [w];
+        return aliases.some(a => saidByVisitor(a, visitorText));
+      });
+      if (named) grounded.location = location;
+    }
+  }
+
+  const modeSaid = {
+    remote: /\b(?:remote(?:ly)?|wfh|work\s+from\s+home)\b/i,
+    hybrid: /\bhybrid\b/i,
+    onsite: /\b(?:on[\s-]?site|in[\s-]office|work\s+from\s+office|wfo)\b/i
+  };
+  if (WORK_MODES.includes(args.work_mode) && modeSaid[args.work_mode].test(visitorText)) {
+    grounded.work_mode = args.work_mode;
+  }
+  return grounded;
+}
+
+/**
  * Search open jobs, relaxing the filters when nothing matches exactly.
  * @returns {Promise<{ jobs: object[], total: number, relaxed: null|'work_mode'|'location' , criteria: object }>}
  */
@@ -125,6 +216,11 @@ export async function searchPublicHirePoolJobs(criteria, { fetchImpl = (...a) =>
   if (location) {
     result = await requestPublicJobs({ query, location: null, workMode: null }, { fetchImpl, env });
     if (result.jobs.length) return { ...result, relaxed: 'location', criteria: normalized };
+  }
+  // Nothing for that role: show the latest openings instead of an empty answer.
+  if (query || location || workMode) {
+    result = await requestPublicJobs({ query: '', location: null, workMode: null }, { fetchImpl, env });
+    if (result.jobs.length) return { ...result, relaxed: 'all', criteria: normalized };
   }
   return { jobs: [], total: 0, relaxed: null, criteria: normalized };
 }
@@ -156,13 +252,20 @@ function escapeMarkdown(text) {
 }
 
 /** Visitor-facing reply for a search result (Markdown). */
-export function formatPublicJobResults(result, { now = Date.now(), websiteOrigin = null } = {}) {
+export function formatPublicJobResults(result, { now = Date.now(), websiteOrigin = null, visitorRole = null } = {}) {
   const { jobs, criteria, relaxed, total } = result;
-  const what = escapeMarkdown(criteria.query || 'that role');
+  const what = criteria.query ? escapeMarkdown(criteria.query) : '';
+  const where = [
+    criteria.workMode ? WORK_MODE_LABELS[criteria.workMode].toLowerCase() : null,
+    criteria.location ? `in ${escapeMarkdown(criteria.location)}` : null
+  ].filter(Boolean).join(' ');
+  const searched = what ? `**${what}** role${where ? ` (${where})` : ''}` : `${where ? `${where} ` : ''}role`.trim();
 
   if (!jobs.length) {
     return [
-      `I couldn't find an open **${what}** role on HirePool right now${criteria.location ? ` in ${escapeMarkdown(criteria.location)}` : ''}.`,
+      what || where
+        ? `I couldn't find an open ${searched} on HirePool right now.`
+        : 'There are no open roles on HirePool right now.',
       '',
       'New roles are added all the time. With a HirePool account, AI matching shows you new openings that fit your profile as soon as they are posted.',
       '',
@@ -170,10 +273,16 @@ export function formatPublicJobResults(result, { now = Date.now(), websiteOrigin
     ].join('\n');
   }
 
+  const latest = jobs.length === 1 ? 'the latest opening' : 'the latest openings';
   let intro = jobs.length === 1
     ? 'Here is an open role on HirePool that fits:'
     : `Here are ${jobs.length} open roles on HirePool that fit:`;
-  if (relaxed === 'work_mode') {
+  if (!what && !where) {
+    intro = `Here ${jobs.length === 1 ? 'is' : 'are'} ${latest} on HirePool:`;
+  }
+  if (relaxed === 'all') {
+    intro = `I couldn't find an open ${searched} right now, but here ${jobs.length === 1 ? 'is' : 'are'} ${latest} on HirePool:`;
+  } else if (relaxed === 'work_mode') {
     intro = `I didn't find a ${WORK_MODE_LABELS[criteria.workMode].toLowerCase()} match, but here ${jobs.length === 1 ? 'is a related role' : 'are related roles'}${criteria.location ? ` in ${escapeMarkdown(criteria.location)}` : ''}:`;
   } else if (relaxed === 'location') {
     intro = `Nothing in ${escapeMarkdown(criteria.location)} right now, but here ${jobs.length === 1 ? 'is a matching role' : 'are matching roles'} elsewhere:`;
@@ -197,13 +306,19 @@ export function formatPublicJobResults(result, { now = Date.now(), websiteOrigin
   }));
 
   const more = total > jobs.length ? `\n\nThere are more matching roles on HirePool once you sign in.` : '';
+  // A general search: invite them to narrow it down.
+  const narrow = !what ? '\n\nTell me the role or skills you want (and a city, if any), and I’ll look for a closer match.' : '';
+  const closing = visitorRole === 'consultancy'
+    ? 'To submit your candidates to these jobs, you need a consultancy account. **Shall I create your consultancy account now?**'
+    : 'To apply, you need a HirePool account. **Shall I create one for you now?**';
   return [
     intro,
     '',
     cardsBlock(cards),
     more,
+    narrow,
     '',
-    'To apply, you need a HirePool account. **Shall I create one for you now?**'
+    closing
   ].join('\n').replace(/\n{3,}/g, '\n\n');
 }
 

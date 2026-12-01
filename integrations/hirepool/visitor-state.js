@@ -200,9 +200,24 @@ export function isHirePoolLoginRequest(message) {
  * @param {string} message
  * @returns {boolean}
  */
+/**
+ * A question about registering ("What documents do I need to register?", "Can I register
+ * before I have clients?", "Is there a fee for registering?") wants an answer, not the signup
+ * card. "How do I register…?" is still a signup request (steps plus the card).
+ */
+export function isHirePoolRegistrationQuestion(message) {
+  const text = normalizeVisitorText(message);
+  if (!text) return false;
+  return /^\s*(?:what|which|can|could|do|does|is|are|will|would|should|when|why|where|any|are\s+there|is\s+there)\b/i.test(text) &&
+    /\b(?:register(?:ing|ed)?|registration|sign(?:ing)?\s*up|signup|onboard(?:ing)?|join(?:ing)?)\b/i.test(text) &&
+    !/^\s*(?:can|could|would|will)\s+(?:you|u)\s+(?:please\s+)?(?:register|sign\s*(?:me|us)?\s*up|create)\b/i.test(text) &&
+    !/^\s*(?:can|could|may)\s+(?:i|we)\s+(?:please\s+)?(?:register|sign\s*up|join)\s*(?:now|here|today|as\s+an?\s+\w+)?\s*[?.!]*\s*$/i.test(text);
+}
+
 export function isHirePoolSignupRequest(message) {
   const text = normalizeVisitorText(message);
   if (!text) return false;
+  if (isHirePoolRegistrationQuestion(text)) return false;
   if (/^\s*(?:can|could|do|would|is)\s+(?:i|we|a\s+\w+|anyone)\s+(?:search|browse|use|view|explore|see|check|need|require|have\s+to\s+have)\b.*\baccount\b/i.test(text) &&
       !/\b(?:create|sign(?:\s+(?:me|us))?\s*up|signup|register|don't\s+have\s+an?\s+account)\b/i.test(text)) {
     return false;
@@ -333,6 +348,35 @@ export function updateHirePoolVisitorFromMessage(session, message, options = {})
 }
 
 /**
+ * Once a visitor has said who they are, every answer stays about that role. (A company
+ * asking about "recruiters" means its own recruiters, not a staffing agency.)
+ */
+const VISITOR_ROLE_RULES = Object.freeze({
+  client: [
+    '[VISITOR ROLE: EMPLOYER / COMPANY]',
+    'This visitor is hiring for their own company. Answer every question from a company\'s point of view: posting jobs, AI candidate matching, reviewing applicants, screening and AI interviews, and the hiring dashboard.',
+    '- "Recruiter", "recruitment team" or "HR" means the company\'s own in-house recruiters. Do not describe staffing-agency or consultancy features (bench, client submissions, placements) unless the visitor says they are an agency placing candidates for client companies.',
+    '- Do not describe job-seeker features or offer a candidate account unless the visitor says they want a job for themselves.',
+    '- Do not ask again whether they are a company or an agency.',
+    '- The only account to offer is the **Employer / Company account**: "**Shall I create your company account now?**"'
+  ].join('\n'),
+  consultancy: [
+    '[VISITOR ROLE: STAFFING AGENCY / CONSULTANCY]',
+    'This visitor places candidates with client companies. Answer from an agency\'s point of view: managing the candidate bench, matching candidates to open jobs, submitting candidates and tracking placements.',
+    '- Use only the facts in [VERIFIED HIREPOOL FOR STAFFING AGENCIES / CONSULTANCIES]; if something is not covered there, say the HirePool team can confirm it instead of guessing.',
+    '- "Resources", "bench", "my employees", "my developers" and "my candidates" all mean the agency\'s own bench / pool candidates, and "requirements" means companies\' jobs. Never treat these follow-ups as unrelated.',
+    '- Do not describe company-only hiring or job-seeker features unless asked, and do not ask again whether they are a company or an agency.',
+    '- The only account to offer is the **Consultancy account**: "**Shall I create your consultancy account now?**"'
+  ].join('\n'),
+  candidate: [
+    '[VISITOR ROLE: JOB SEEKER]',
+    'This visitor is looking for a job. Answer from a job seeker\'s point of view: finding and applying to jobs, AI job matching, their profile and applications.',
+    '- Do not describe employer or agency features unless asked.',
+    '- The only account to offer is the **Candidate account**: "**Shall I create your candidate account now?**"'
+  ].join('\n')
+});
+
+/**
  * Serialize non-sensitive visitor state summary for LLM system prompt injection.
  *
  * @param {object|null|undefined} session
@@ -360,9 +404,13 @@ export function getHirePoolVisitorSystemContext(session, options = {}) {
     '- When a visitor shares their career background (e.g. "I have 2 years of experience and I\'m actively looking"), recognize it as career/job exploration and explain how HirePool supports experienced candidates with AI job matching, work modes, and easy registration.',
     '- Answer greetings ("Hi", "Hello") with a friendly, concise welcome and helpful next steps.',
     '- When asked to compare HirePool with external platforms (e.g. Naukri, LinkedIn), answer factually using verified HirePool capabilities without claiming external platform ratings or refusing the question.',
-    '- When a visitor expresses recruiting or hiring intent (e.g. "I\'m here for recruiting", "I need to hire", "I have a job requirement"), explain verified HirePool hiring workflows (job creation, AI candidate matching, applicant review, automated screening) without inventing commercial terms, free trials, or pricing. Clarify whether they are an Employer hiring for their company or a Recruitment Consultancy placing candidates for client companies.',
+    visitor?.selectedRole
+      ? '- When a visitor expresses recruiting or hiring intent, explain verified HirePool hiring workflows (job creation, AI candidate matching, applicant review, automated screening) without inventing commercial terms, free trials, or pricing. Their role is already known (see VISITOR ROLE below); do not ask again.'
+      : '- When a visitor expresses recruiting or hiring intent (e.g. "I\'m here for recruiting", "I need to hire", "I have a job requirement"), explain verified HirePool hiring workflows (job creation, AI candidate matching, applicant review, automated screening) without inventing commercial terms, free trials, or pricing. Clarify whether they are an Employer hiring for their company or a Recruitment Consultancy placing candidates for client companies.',
     '- Offer hirepool_signup ONLY when the visitor explicitly asks to create an account, sign up, register, join HirePool, or states they do not have an account yet (passing selected role if known).',
     '- NEVER emit raw Markdown ```action``` blocks in text or claim access to private account/application/profile data or invent live job listings while Server verification is not authenticated.'
   ];
+  const roleRules = VISITOR_ROLE_RULES[effectiveRole];
+  if (roleRules) lines.push('', roleRules);
   return lines.join('\n');
 }

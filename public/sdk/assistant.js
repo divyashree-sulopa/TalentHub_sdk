@@ -126,6 +126,12 @@ AIBLOCK${blocks.length - 1}AIBLOCK
     md = md.replace(/<\/ul>\s*<ul>/g, "");
     md = md.replace(/\n?(<ul>.*?<\/ul>)\n?/g, "\n\n$1\n\n");
     md = md.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    md = md.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/).map((part) => part.startsWith("<a") ? part : part.replace(/(^|[\s(>])(https?:\/\/[^\s<"]*[^\s<".,!?;:)'])/g, (match, before, found) => {
+      const cut = found.search(/&(?:quot|lt|gt|#39|amp;(?:quot|lt|gt));/);
+      const url = (cut === -1 ? found : found.slice(0, cut)).replace(/[.,!?;:)']+$/, "");
+      if (!/^https?:\/\/[^/\s]+/.test(url)) return match;
+      return `${before}<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${found.slice(url.length)}`;
+    }).replace(/(^|[\s(>:])([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w@])/g, '$1<a href="mailto:$2">$2</a>')).join("");
     const paragraphs = md.split(/\n{2,}/);
     const formatted = paragraphs.map((p) => {
       const trimmed = p.trim();
@@ -1157,6 +1163,15 @@ AIBLOCK${blocks.length - 1}AIBLOCK
         message: "I can't reach HirePool right now. Please check your internet connection. I'll try again as soon as you're back online.",
         retry: "auto",
         recover: "wait-online"
+      };
+    }
+    if (code === "AI_BUSY") {
+      return {
+        kind: "busy",
+        message: "I'm answering a lot of questions right now. Please try again in a moment.",
+        retry: "manual",
+        recover: null,
+        retryAfterMs: 8e3
       };
     }
     if (status === 429 || code === "RATE_LIMIT_EXCEEDED") {

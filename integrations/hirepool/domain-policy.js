@@ -130,10 +130,17 @@ const OUT_OF_SCOPE_PATTERNS = [
 const CAREER_RELATED_PATTERNS = [
   /\b(?:actively\s+looking(?:\s+for\s+(?:a\s+)?(?:job|work|role|position|opportunities))?|looking for (?:a )?job|seeking (?:a )?job|unemployed and looking|job hunting|job search tips)\b/i,
   /\b(?:\d+\+?\s+years?(?:\s+of)?\s+experience)\b/i,
+  /\b\d+(?:\.\d+)?\+?\s*(?:years?|yrs?|months?)\s+(?:of\s+)?(?:experience|exp|in|as|at|working|with)\b/i,
   /\b(?:improve|optimize|enhance|review|format)\s+(?:my\s+)?(?:.*?\s+)?(?:resume|cv|curriculum vitae)\b/i,
   /\b(?:interview (?:prep|preparation|questions|tips|guidance)|prepare for (?:an? )?interview)\b/i,
   /\b(?:skills? (?:required|needed|essential|demanded) (?:for|in)|what skills? (?:do i need|should i learn|are required))\b/i,
-  /\b(?:salary negotiation|career advice|career guidance|how to transition to)\b/i
+  /\b(?:salary negotiation|career advice|career guidance|how to transition to)\b/i,
+  // Job hunting in any wording: "I'm searching for new opportunities", "exploring better roles".
+  /\b(?:search(?:ing)?|seek(?:ing)?|hunt(?:ing)?|explor(?:e|ing)|look(?:ing)?|open)\s+(?:for\s+|to\s+)?(?:new\s+|better\s+|good\s+|a\s+|an\s+|some\s+|more\s+)*(?:opportunit(?:y|ies)|jobs?|roles?|openings?|positions?|work|career|change)\b/i,
+  // Resume, CV and cover letter help.
+  /\b(?:resume|cv|curriculum\s+vitae|cover\s+letter|portfolio|linkedin\s+profile)\b/i,
+  // The visitor describing themselves: "I know JavaScript and React", "I'm good at Python".
+  /\b(?:i\s+(?:know|have\s+(?:experience|skills?|knowledge|worked)|am\s+(?:good|skilled|proficient|experienced|strong|trained|certified)|'m\s+(?:good|skilled|proficient|experienced|strong|trained|certified)|worked|work|studied|completed|graduated)|i'm\s+a\b|i\s+am\s+a\b|my\s+(?:skills?|experience|background|qualification|degree|stack))\b[\s\S]*\b(?:javascript|typescript|react(?:\.?js)?|angular|vue|node(?:\.?js)?|python|java|kotlin|swift|flutter|golang|php|ruby|c\+\+|c#|\.net|django|flask|spring|sql|mysql|postgres(?:ql)?|mongodb|aws|azure|gcp|docker|kubernetes|devops|html|css|excel|tableau|power\s*bi|figma|salesforce|sap|machine\s+learning|data\s+(?:science|analy(?:sis|tics))|ai|ml|testing|qa|selenium|marketing|sales|accounting|finance|hr|design|developer|engineer|analyst|b\.?\s*tech|b\.?\s*e|bca|mca|mba|b\.?\s*sc|m\.?\s*tech|degree|graduat\w*|fresher|years?)\b/i
 ];
 
 // HirePool in-scope patterns
@@ -559,13 +566,25 @@ export function classifyHirePoolMessage(message, session = null, options = {}) {
   }
 
   // 8. Broad Semantic Analysis: Check for recruitment/employment/pricing/legal keywords vs general knowledge
-  const recruitmentTerms = /\b(?:workplace|work\s+(?:mode|types?|experience|from\s+home)|open\s+to\s+work|hire|hiring|recruit(?:ing|er|ers|ment)?|candidates?|employers?|jobs?|positions?|roles?|salar(?:y|ies)|resumes?|cvs?|interviews?|applications?|applied|apply(?:ing)?|applicants?|skills?|careers?|office|compan(?:y|ies)|staffing|consultanc(?:y|ies)|agenc(?:y|ies)|bench|accounts?|onboard(?:ing)?|freshers?|fresh\s+graduates?|entry[\s-]*level|experienced(?:\s+professionals?)?|remote|hybrid|onsite|contract(?:[\s-]*to[\s-]*hire)?|full[\s-]*time|pricing|free\s+trial|plans?|subscriptions?|privacy(?:\s+policy)?|terms\s+of\s+service|user\s+agreement|data\s+retention|hirepool|dashboard|dashboards|pipeline|submit|submitting|submissions?|developers?|engineers?|programmers?|specialists?|architects?)\b/i;
+  const recruitmentTerms = /\b(?:resources?|bench|deploy(?:ed|ment|ments|ing)?|requirements?|employees?|workforce|talent|selected|shortlist(?:ed)?|placed|placements?|availab(?:le|ility)|on\s+assignment|timesheets?|contractors?|opportunit(?:y|ies)|internships?|stipend|lpa|ctc|lakhs?|crores?|notice\s+period|cover\s+letter|appraisal|promotion|workplace|work\s+(?:mode|types?|experience|from\s+home)|open\s+to\s+work|hire|hiring|recruit(?:ing|er|ers|ment)?|candidates?|employers?|jobs?|positions?|roles?|salar(?:y|ies)|resumes?|cvs?|interviews?|applications?|applied|apply(?:ing)?|applicants?|skills?|careers?|office|compan(?:y|ies)|staffing|consultanc(?:y|ies)|agenc(?:y|ies)|bench|accounts?|onboard(?:ing)?|freshers?|fresh\s+graduates?|entry[\s-]*level|experienced(?:\s+professionals?)?|remote|hybrid|onsite|contract(?:[\s-]*to[\s-]*hire)?|full[\s-]*time|pricing|free\s+trial|plans?|subscriptions?|privacy(?:\s+policy)?|terms\s+of\s+service|user\s+agreement|data\s+retention|hirepool|dashboard|dashboards|pipeline|submit|submitting|submissions?|developers?|engineers?|programmers?|specialists?|architects?)\b/i;
   if (recruitmentTerms.test(text)) {
     return {
       category: HIREPOOL_DOMAIN_CATEGORIES.HIREPOOL_IN_SCOPE,
       intent: resolveInScopeIntent(text, publicTopic),
       publicTopic,
       reason: 'Semantically related to employment, recruitment, or HirePool platform policy'
+    };
+  }
+
+  // A follow-up in an ongoing HirePool conversation (the visitor already said who they are, or
+  // has been talking about HirePool) goes to the assistant, which still declines anything
+  // unrelated. Clear off-topic requests were already caught above.
+  if (hasActiveContext && /\b(?:i|we|my|our|us|me|you|your|hirepool|it|this|that|they|them)\b/i.test(text)) {
+    return {
+      category: HIREPOOL_DOMAIN_CATEGORIES.HIREPOOL_IN_SCOPE,
+      intent: resolveInScopeIntent(text, publicTopic, session),
+      publicTopic,
+      reason: 'Follow-up question in an active HirePool conversation'
     };
   }
 

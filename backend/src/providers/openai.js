@@ -153,7 +153,7 @@ export class OpenAIProvider extends BaseAIProvider {
    * @param {AbortSignal} [options.signal]
    * @returns {Promise<{ text: string, model: string, finishReason: string, toolCalls?: Array<object>, rawMessage?: object }>}
    */
-  async chat({ messages, systemInstruction, tools, temperature = 0.7, maxTokens = 2048, signal }) {
+  async chat({ messages, systemInstruction, tools, toolChoice = null, temperature = 0.7, maxTokens = 2048, signal }) {
     if (!this.apiKey && !this.client) {
       throw new Error('OPENAI_API_KEY is missing. Configure OPENAI_API_KEY in the server environment.');
     }
@@ -167,7 +167,8 @@ export class OpenAIProvider extends BaseAIProvider {
 
     if (tools && Array.isArray(tools) && tools.length > 0) {
       payload.tools = tools;
-      payload.tool_choice = 'auto';
+      // 'required': the model must call a tool (e.g. a clear job request must search real jobs).
+      payload.tool_choice = toolChoice === 'required' ? 'required' : 'auto';
     }
 
     try {
@@ -207,7 +208,7 @@ export class OpenAIProvider extends BaseAIProvider {
   /**
    * Streaming chat generation with native tool support.
    */
-  async chatStream({ messages, systemInstruction, tools, temperature = 0.7, maxTokens = 2048, onChunk, signal }) {
+  async chatStream({ messages, systemInstruction, tools, toolChoice = null, temperature = 0.7, maxTokens = 2048, onChunk, signal }) {
     if (!this.apiKey && !this.client) {
       throw new Error('OPENAI_API_KEY is missing. Configure OPENAI_API_KEY in the server environment.');
     }
@@ -222,7 +223,8 @@ export class OpenAIProvider extends BaseAIProvider {
 
     if (tools && Array.isArray(tools) && tools.length > 0) {
       payload.tools = tools;
-      payload.tool_choice = 'auto';
+      // 'required': the model must call a tool (e.g. a clear job request must search real jobs).
+      payload.tool_choice = toolChoice === 'required' ? 'required' : 'auto';
     }
 
     try {

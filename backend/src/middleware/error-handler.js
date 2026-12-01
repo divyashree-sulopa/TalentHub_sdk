@@ -26,12 +26,13 @@ export function errorHandler(err, req, res, next) {
     });
   }
 
-  // Rate limit error
+  // The AI service is busy or out of quota. (The SDK's own per-visitor limit answers before
+  // reaching here.) Not the visitor's fault, and the provider's own message is never shown.
   if (err.status === 429 || statusCode === 429) {
     return res.status(429).json({
       error: {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: err.message || 'Too many requests. Please slow down and try again shortly.'
+        code: 'AI_BUSY',
+        message: 'The assistant is busy right now. Please try again in a moment.'
       }
     });
   }

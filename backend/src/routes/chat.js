@@ -6,7 +6,7 @@ import { sessionManager } from '../session-manager.js';
 import { sanitizePrompt } from '../middleware/security.js';
 import { ActionRegistry, actionRegistry, hasActionPermissions } from '../actions/registry.js';
 import { getAssistantActionRegistry, dispatchActionProposal } from '../../../connectors/bridge.js';
-import { registryToOpenAITools } from '../actions/tool-converter.js';
+import { encodeToolName, registryToOpenAITools } from '../actions/tool-converter.js';
 import { authenticate } from '../middleware/auth.js';
 import { logRequestError, sanitizeErrorMessage } from '../middleware/logger.js';
 import {
@@ -69,6 +69,8 @@ import {
   createPublicJobSearchAction,
   formatPublicJobResults,
   formatPublicJobSearchUnavailable,
+  cleanJobSearchArguments,
+  groundJobSearchCriteria,
   HIREPOOL_JOB_SEARCH_ACTION,
   isPlaceholderLocation,
   searchPublicHirePoolJobs
@@ -188,6 +190,36 @@ function trackUnverifiedAccountAction(session, actionName, selectedRole = null) 
   visitor.lastUpdatedAt = new Date().toISOString();
 }
 
+/**
+ * What signing up involves for each role, shown with the signup card ("How do I register my
+ * staffing agency?"). Matches the in-chat signup: agreement, account details, email
+ * verification, then the profile.
+ */
+export function formatSignupSteps(role, message = '') {
+  const label = { candidate: 'candidate', client: 'company', consultancy: 'agency' }[role] || 'HirePool';
+  const agencyType = /\bstaffing\b/i.test(message)
+    ? '**Staffing Agency**'
+    : /\b(?:recruit\w*|consultanc\w*)\b/i.test(message)
+      ? '**Recruitment Agency**'
+      : '**Recruitment Agency** or **Staffing Agency**';
+  const profileStep = {
+    candidate: 'Add your profile: job title, experience, skills and the kind of roles you want.',
+    client: 'Add your company details: name, industry, size, location and a contact person.',
+    consultancy: `Add your agency details: name, type (${agencyType}), the industries you serve, head office city and a contact person.`
+  }[role] || 'Add your profile details.';
+  return [
+    `Registering your ${label} takes a few minutes, right here in this chat:`,
+    '',
+    '1. Tap **Sign up for HirePool** below and accept the User Agreement.',
+    '2. Enter your name, email and a password, then verify your email.',
+    `3. ${profileStep}`,
+    '',
+    role === 'consultancy'
+      ? 'No documents are needed to sign up, and you can add candidates whenever you are ready.'
+      : 'Your account is ready as soon as your email is verified.'
+  ].join('\n');
+}
+
 function getUnverifiedHirePoolResponse(message, session, registry, signupContext = {}, surface = ASSISTANT_SURFACES.LEGACY) {
   const visitor = ensureHirePoolVisitorState(session, { isAuthenticated: false });
 
@@ -199,10 +231,20 @@ function getUnverifiedHirePoolResponse(message, session, registry, signupContext
 
   // Handle recruiting / hiring intent
   if (/\b(?:(?:here\s+for|interested\s+in|want\s+to|looking\s+to|need\s+to)\s+recruit(?:ing)?|looking\s+to\s+hire|need\s+to\s+hire|here\s+to\s+hire|hiring\s+for\s+(?:my|our|a)\s+company|job\s+requirement|post\s+jobs?)\b/i.test(message)) {
-    if (/\b(?:for\s+(?:my|our|a)\s+company|company|employer|direct\s+hire|in[\s-]house)\b/i.test(message)) {
+    const saysAgency = /\b(?:agency|consultancy|staffing|for\s+(?:my|our)\s+clients?|client\s+companies|place\s+candidates)\b/i.test(message);
+    const saysCompany = /\b(?:for\s+(?:my|our|a)\s+company|company|employer|direct\s+hire|in[\s-]house|my\s+team|our\s+team|employees?)\b/i.test(message);
+    // A role the visitor already gave is kept ("hiring for my company", then "I'm looking to hire").
+    const role = saysAgency ? 'consultancy' : (saysCompany ? 'client' : visitor.selectedRole);
+    if (role === 'client') {
       visitor.selectedRole = 'client';
       return {
-        text: 'HirePool supports company hiring workflows directly:\n\n- **Job Creation & Publishing:** Define role details including skills, work modes, and compensation.\n- **AI Candidate Matching:** Receive candidate matches ranked by skill overlap and verified background.\n- **Applicant Review & Screening:** Review incoming applications and evaluate candidate assessments in your pipeline.\n\nWould you like to sign up for an **Employer / Company account** to get started?'
+        text: 'HirePool supports company hiring workflows directly:\n\n- **Job Creation & Publishing:** Define role details including skills, work modes, and compensation.\n- **AI Candidate Matching:** Receive candidate matches ranked by skill overlap and verified background.\n- **Applicant Review & Screening:** Review incoming applications and evaluate candidate assessments in your pipeline.\n\n**Shall I create your Employer / Company account now?**'
+      };
+    }
+    if (role === 'consultancy') {
+      visitor.selectedRole = 'consultancy';
+      return {
+        text: 'HirePool helps staffing agencies place candidates faster:\n\n- **Candidate Bench:** Keep your candidates and their skills in one place.\n- **AI Job Matching:** Match your candidates to open roles from client companies.\n- **Submissions & Placements:** Submit candidates and track every placement.\n\n**Shall I create your consultancy account now?**'
       };
     }
     return {
@@ -254,7 +296,7 @@ function getUnverifiedHirePoolResponse(message, session, registry, signupContext
 
   let text;
   if (signupRequested && resolvedRole) {
-    text = `I can start your HirePool signup for the ${resolvedRole} role right here in chat, including email verification and profile onboarding.`;
+    text = formatSignupSteps(resolvedRole, message);
   } else if (signupRequested) {
     if ((visitor?.signupCardOfferedCount || 0) > 1) {
       text = 'To get started, please let me know which role you would like to sign up as (**Candidate**, **Employer**, or **Consultancy**), or click the sign-up card below to begin in-chat onboarding.';
@@ -1811,8 +1853,51 @@ function resolveHirePoolVerifiedReadIntent(message, authUser, registry) {
 export function isExplicitJobSearchRequest(text) {
   const message = String(text || '');
   if (!message.trim() || isShortAffirmative(message)) return false;
-  return /(?:jobs?|openings?|vacanc(?:y|ies)|positions?|roles?|internships?|works+froms+home|hirings+now|apply)/i.test(message) &&
-    !/(?:post|create|publish|list|add)s+(?:as+|mys+|ours+)?(?:jobs?|openings?|roles?|positions?)/i.test(message);
+  return /\b(?:jobs?|openings?|vacanc(?:y|ies)|positions?|roles?|internships?|work\s+from\s+home|hiring\s+now|apply)\b/i.test(message) &&
+    !/\b(?:post|create|publish|list|add)\s+(?:a\s+|my\s+|our\s+)?(?:jobs?|openings?|roles?|positions?)\b/i.test(message);
+}
+
+/**
+ * Website job seeker clearly asking to see jobs ("any openings?", "find me a job", "I'm searching
+ * for new opportunities"). Such a turn must run the real job search, so the AI can't answer
+ * from memory or claim openings exist. Questions about how HirePool works, salary-only
+ * questions and resume / interview help are left to the AI.
+ */
+export function isJobSeekingRequest(text) {
+  const message = String(text || '').trim();
+  if (!message || isShortAffirmative(message)) return false;
+  const aboutJobs = /\b(?:jobs?|openings?|vacanc(?:y|ies)|positions?|roles?|opportunit(?:y|ies)|internships?)\b/i.test(message);
+  const wantsToSee = /\b(?:find|show|search(?:ing)?|seek(?:ing)?|look(?:ing)?|need|want|any|available|latest|current(?:ly)?|open|get|list|see|give|recommend|suggest|apply|are\s+there|is\s+there|there\s+any)\b/i.test(message);
+  const otherTopic = /^\s*(?:how|why|what\s+(?:is|does)|does|is\s+hirepool)\b/i.test(message) ||
+    /\b(?:post|create|publish|add)\s+(?:a\s+|my\s+|our\s+)?(?:jobs?|openings?|roles?|positions?)\b/i.test(message) ||
+    /\b(?:salary|lpa|ctc|lakhs?|crores?|resume|cv|cover\s+letter|interview)\b/i.test(message) ||
+    // Agencies and companies talking about their candidates ("submit candidates who are looking for jobs").
+    /\b(?:submit\w*|place|placing|hire|hiring|recruit\w*|candidates|candidate\s+who|my\s+(?:bench|talent|candidate))\b/i.test(message);
+  return aboutJobs && wantsToSee && !otherTopic;
+}
+
+/** The website search tool must be used this turn (see isJobSeekingRequest). */
+function getToolChoiceForTurn(nativeTools, { assistantId, verifiedHirePoolUser, message, visitorRole }) {
+  if (assistantId !== 'hirepool' || verifiedHirePoolUser || nativeTools.length !== 1) return null;
+  if (nativeTools[0]?.function?.name !== encodeToolName(HIREPOOL_JOB_SEARCH_ACTION)) return null;
+  // Companies and agencies are not job seekers: never force a job search for them.
+  if (['client', 'consultancy'].includes(visitorRole)) return null;
+  return isJobSeekingRequest(message) ? 'required' : null;
+}
+
+/**
+ * A clear job request must show real jobs. If the AI answered without searching (for example a
+ * fallback model without tools), run the search with no filters; the visitor's own words are
+ * still checked against the search afterwards.
+ */
+export function ensureRequiredJobSearch(result, toolChoice, sessionId = 'guest') {
+  if (toolChoice !== 'required' || !result || (Array.isArray(result.toolCalls) && result.toolCalls.length)) return result;
+  return {
+    ...result,
+    text: '',
+    rawMessage: undefined,
+    toolCalls: [{ id: `job-search-${sessionId}`, type: 'function', name: HIREPOOL_JOB_SEARCH_ACTION, rawName: HIREPOOL_JOB_SEARCH_ACTION, arguments: {} }]
+  };
 }
 
 export function isGenericJobListRequest(text) {
@@ -1936,6 +2021,7 @@ function applyCandidateWorkflowUpdate(session, update) {
 
 const HIREPOOL_DOMAIN_SYSTEM_INSTRUCTION = `[STRICT HIREPOOL DOMAIN BOUNDARY]
 You are the official HirePool AI Assistant. You assist exclusively with HirePool platform functionality, job search, matching jobs, applications, candidate profiles, employer job postings, consultancy bench management, and career guidance directly relevant to the user's HirePool job search or hiring workflow.
+ALWAYS IN SCOPE (answer helpfully, briefly, and tie back to HirePool; never refuse these): looking for jobs or "new opportunities" in any wording; the user telling you their skills, experience, education or preferred city (use it to help them find roles); resume or CV tips, cover letters, interview preparation, which role to choose, in-demand skills, salary expectations, notice periods, freshers and career changes. If a request is unrealistic (for example ₹1 crore per month), say so kindly and help with a realistic search instead of refusing. Never assume a role, skill or city the user did not mention.
 STRICT RESTRICTION: You MUST NOT answer general-purpose questions, world knowledge trivia, politics, general history, entertainment, jokes, recipes, sports, or unrelated coding/writing tasks outside HirePool's domain.
 If an unrelated or general-purpose question is asked, respond strictly with:
 "I'm your HirePool assistant. I can help you with matching jobs, job applications, candidate profiles, recruitment, job postings and other HirePool services. I can't answer general questions outside the HirePool platform."
@@ -2024,6 +2110,7 @@ On this website you can: explain how HirePool works for candidates, employers, a
 The chat opened with a welcome that introduced HirePool and asked the visitor what they are looking for (a job, hiring for their company, placing candidates as a staffing agency, or just exploring). Treat short replies such as "a job", "hiring", or "agency" as answers to that question.
 Signing up happens right here in this chat; never send visitors to a separate signup page. When the visitor seems ready, ask exactly once: "**Shall I create your <role> account now?**" (role: candidate, company, or consultancy). A plain "ok" or "yes" to that question starts the signup automatically, so do not ask again.
 Reply format (the chat window is small): start with one short friendly sentence, then at most 3 short bullet points ("- **Label:** detail") when listing things, then one clear next step or question in bold on its own line. No headings, no long paragraphs, no more than about 60 words in total. Use at most one emoji.
+Treat every message as a follow-up to the conversation so far: words like "it", "them", "my resources" or "that job" refer to what was just discussed, and the visitor's earlier answers (role, city, skills, company or agency) still apply. Never answer a follow-up as if it were a new, unrelated question.
 Understand what they need before suggesting anything: ask at most one or two short follow-up questions at a time (for job seekers: the role, key skills, experience, or preferred location and work mode; for companies: the roles they are hiring for and how many; for agencies: the kinds of candidates they place and the industries they serve). Then suggest the most relevant HirePool features for them and the next step, which is usually signing up for the matching account type. Never invent job listings, salaries, or prices.
 For job seekers: first ask what role they are looking for (unless they already said), then once ask where they would like to work and whether they prefer remote, hybrid, or onsite. As soon as you know the role, call the hirepool_search_jobs tool with the role and any location or work mode they gave; do not wait for more details, and do not ask for details they already shared. Never list or describe jobs yourself. If they ask about a specific opening or company, search for it the same way.` : '';
 
@@ -2296,12 +2383,14 @@ export function detectGuestSignupOffer(text, { session = null, surface, verified
     /\b(?:set\s+up|create|open|start|register)\b[^.?!\n]{0,60}\b(?:account|profile|workspace)\b[^?\n]*\?/i.test(reply) ||
     /\b(?:sign(?:ing)?\s*up|signup|register)\b[^?\n]*\?/i.test(reply);
   if (!offersAccount) return null;
-  let role = null;
-  if (/\b(?:consultancy|agency|staffing)\b[^.?!\n]{0,20}\baccount\b/i.test(reply)) role = 'consultancy';
-  else if (/\b(?:employer|company|client)\b[^.?!\n]{0,20}\baccount\b/i.test(reply)) role = 'client';
-  else if (/\bcandidate\b[^.?!\n]{0,20}\baccount\b/i.test(reply)) role = 'candidate';
-  role = role || session?.hirePoolVisitor?.selectedRole || null;
-  return { role, at: Date.now() };
+  // A role the visitor already gave wins over account names mentioned elsewhere in the reply.
+  let role = normalizeHirePoolVisitorRole(session?.hirePoolVisitor?.selectedRole);
+  if (!role) {
+    if (/\b(?:consultancy|agency|staffing)\b[^.?!\n]{0,20}\baccount\b/i.test(reply)) role = 'consultancy';
+    else if (/\b(?:employer|company|client)\b[^.?!\n]{0,20}\baccount\b/i.test(reply)) role = 'client';
+    else if (/\bcandidate\b[^.?!\n]{0,20}\baccount\b/i.test(reply)) role = 'candidate';
+  }
+  return { role: role || null, at: Date.now() };
 }
 
 function isShortNegative(message) {
@@ -2458,6 +2547,31 @@ function isHirePoolAllowedHostAction(hostAction) {
   }
   return typeof hostAction.confirmationToken === 'string' &&
     /^[A-Za-z0-9_-]{43}$/.test(hostAction.confirmationToken);
+}
+
+const ROLE_ACCOUNT_LABELS = Object.freeze({ candidate: 'candidate', client: 'company', consultancy: 'consultancy' });
+const ACCOUNT_TYPE_WORDS = '(?:candidate|job\\s*seeker|company|employer(?:\\s*\\/\\s*company)?|consultancy|recruitment\\s+consultancy|staffing\\s+agency|agency)';
+const ACCOUNT_OFFER_PATTERN = new RegExp(`\\b(?:an?\\s+|your\\s+)?${ACCOUNT_TYPE_WORDS}(?:\\s*(?:,|or|and|\\/)\\s*(?:an?\\s+)?${ACCOUNT_TYPE_WORDS})*\\s+account\\b`, 'gi');
+
+/**
+ * Website guests whose role is known: an account offered in a question names that role only
+ * ("Shall I create your consultancy account now?" to a company becomes "...company account...").
+ */
+export function alignSignupOfferWithRole(text, role) {
+  const label = ROLE_ACCOUNT_LABELS[role];
+  if (!label || typeof text !== 'string' || !text) return text;
+  return text.replace(/[^\n.!?]*\?/g, question =>
+    question
+      .replace(ACCOUNT_OFFER_PATTERN, match => {
+        // Already only the right role ("Employer / Company account" for a company): keep it.
+        const named = new Set((match.match(/candidate|job\s*seeker|company|employer|consultancy|agency/gi) || [])
+          .map(w => (/candidate|seeker/i.test(w) ? 'candidate' : /company|employer/i.test(w) ? 'client' : 'consultancy')));
+        if (named.size === 1 && named.has(role)) return match;
+        const article = /^\s*your\b/i.test(match) ? 'your ' : /^\s*an?\b/i.test(match) ? 'a ' : '';
+        return `${article}${label} account`;
+      })
+      // "an **company account**" -> "a **company account**"
+      .replace(/\ban(\s+\*{0,2})(?=(?:candidate|company|consultancy) account)/gi, 'a$1'));
 }
 
 function recoverHirePoolInScopeFalseRefusal(finalText, message, domainClassification = null) {
@@ -2724,6 +2838,8 @@ async function processActionOrToolCalls({
       }
 
       // 3. Schema parameter validation
+      // The AI often sends empty values ("work_mode": ""): treat them as "not given".
+      if (actionDef?.metadata?.hirePoolPublicJobs) tc.arguments = cleanJobSearchArguments(tc.arguments);
       if (actionDef?.parameterSchema) {
         const paramValidation = actionDef.parameterSchema.safeParse(tc.arguments || {});
         if (!paramValidation.success) {
@@ -2748,7 +2864,9 @@ async function processActionOrToolCalls({
       if (actionDef?.metadata?.hirePoolPublicJobs) {
         // A visitor who is hiring (company / agency) is not looking for a job: don't answer
         // them with a job search unless they really asked for jobs.
-        if (['client', 'consultancy'].includes(visitorRole) && !isExplicitJobSearchRequest(incomingMessage)) {
+        const asksForJobsThemselves = isExplicitJobSearchRequest(incomingMessage) &&
+          !/\b(?:submit\w*|candidates|candidate\s+who|place|placing|hire|hiring)\b/i.test(String(incomingMessage || ''));
+        if (['client', 'consultancy'].includes(visitorRole) && !asksForJobsThemselves) {
           toolResults.push({
             tool_call_id: tc.id,
             role: 'tool',
@@ -2760,7 +2878,15 @@ async function processActionOrToolCalls({
           });
           continue;
         }
-        const searchArguments = actionDef.parameterSchema.parse(tc.arguments || {});
+        // Only the role, city and work mode the visitor actually mentioned (never the AI's guess).
+        const visitorMessages = (Array.isArray(messages) ? messages : [])
+          .filter(m => m?.role === 'user' && typeof m.content === 'string')
+          .map(m => m.content)
+          .slice(-3);
+        if (typeof incomingMessage === 'string' && visitorMessages[visitorMessages.length - 1] !== incomingMessage) {
+          visitorMessages.push(incomingMessage);
+        }
+        const searchArguments = groundJobSearchCriteria(actionDef.parameterSchema.parse(tc.arguments || {}), visitorMessages);
         try {
           publicJobSearch = { result: await searchPublicHirePoolJobs(searchArguments) };
         } catch (error) {
@@ -3059,7 +3185,7 @@ async function processActionOrToolCalls({
     if (publicJobSearch) {
       finalText = publicJobSearch.error
         ? formatPublicJobSearchUnavailable()
-        : formatPublicJobResults(publicJobSearch.result, { websiteOrigin: [...getConfiguredSurfaceOrigins().website][0] || null });
+        : formatPublicJobResults(publicJobSearch.result, { websiteOrigin: [...getConfiguredSurfaceOrigins().website][0] || null, visitorRole });
       const signupAction = activeRegistry.get('hirepool_signup');
       // Only job seekers get the candidate signup card with job results.
       if (signupAction && !hostAction && !['client', 'consultancy'].includes(visitorRole)) {
@@ -3930,16 +4056,23 @@ chatRouter.post('/', async (req, res, next) => {
       return;
     }
 
+    const toolChoice = getToolChoiceForTurn(nativeTools, {
+      assistantId,
+      verifiedHirePoolUser,
+      message,
+      visitorRole: session?.hirePoolVisitor?.selectedRole || null
+    });
     const result = preModel.followup
       ? { text: '', toolCalls: [createFollowupToolCall(preModel.followup, session.id)] }
-      : await provider.chat({
+      : ensureRequiredJobSearch(await provider.chat({
         messages,
         systemInstruction,
         tools: nativeTools,
+        toolChoice,
         temperature: parameters?.temperature,
         maxTokens: parameters?.maxTokens,
         signal: abortController.signal
-      });
+      }), toolChoice, session.id);
 
     const { hostAction, connectorResult, finalText: rawFinalText, candidateWorkflowUpdate, offeredSignupRole } = await processActionOrToolCalls({
       result,
@@ -3958,7 +4091,10 @@ chatRouter.post('/', async (req, res, next) => {
       visitorRole: verifiedHirePoolUser ? null : (session?.hirePoolVisitor?.selectedRole || null)
     });
     const finalText = assistantId === 'hirepool'
-      ? recoverHirePoolInScopeFalseRefusal(rawFinalText, message, earlyTurn.domainClassification)
+      ? alignSignupOfferWithRole(
+        recoverHirePoolInScopeFalseRefusal(rawFinalText, message, earlyTurn.domainClassification),
+        verifiedHirePoolUser ? null : session?.hirePoolVisitor?.selectedRole
+      )
       : rawFinalText;
     applyCandidateWorkflowUpdate(session, candidateWorkflowUpdate);
     recordUnverifiedHirePoolHostAction(session, assistantId, verifiedHirePoolUser, hostAction);
@@ -4143,10 +4279,17 @@ chatRouter.post('/stream', async (req, res, next) => {
       };
     } else {
       let accumulatedText = '';
+      const toolChoice = getToolChoiceForTurn(nativeTools, {
+        assistantId,
+        verifiedHirePoolUser,
+        message,
+        visitorRole: session?.hirePoolVisitor?.selectedRole || null
+      });
       streamResult = await provider.chatStream({
         messages,
         systemInstruction,
         tools: nativeTools,
+        toolChoice,
         temperature: parameters?.temperature,
         maxTokens: parameters?.maxTokens,
         signal: abortController.signal,
@@ -4157,12 +4300,12 @@ chatRouter.post('/stream', async (req, res, next) => {
           }
         }
       });
-      candidateResult = {
+      candidateResult = ensureRequiredJobSearch({
         text: accumulatedText || streamResult.text,
         toolCalls: streamResult.toolCalls,
         rawMessage: streamResult.rawMessage,
         model: streamResult.model
-      };
+      }, toolChoice, session.id);
     }
 
     const { hostAction, connectorResult, finalText: rawFinalText, candidateWorkflowUpdate, offeredSignupRole } = await processActionOrToolCalls({
@@ -4182,7 +4325,10 @@ chatRouter.post('/stream', async (req, res, next) => {
       visitorRole: verifiedHirePoolUser ? null : (session?.hirePoolVisitor?.selectedRole || null)
     });
     const finalText = assistantId === 'hirepool'
-      ? recoverHirePoolInScopeFalseRefusal(rawFinalText, message, earlyTurn.domainClassification)
+      ? alignSignupOfferWithRole(
+        recoverHirePoolInScopeFalseRefusal(rawFinalText, message, earlyTurn.domainClassification),
+        verifiedHirePoolUser ? null : session?.hirePoolVisitor?.selectedRole
+      )
       : rawFinalText;
     applyCandidateWorkflowUpdate(session, candidateWorkflowUpdate);
     recordUnverifiedHirePoolHostAction(session, assistantId, verifiedHirePoolUser, hostAction);
@@ -4236,16 +4382,20 @@ chatRouter.post('/stream', async (req, res, next) => {
     // If headers were already sent, stream the error event
     if (res.headersSent) {
       logRequestError(err, req);
-      const statusCode = err.statusCode || 500;
+      const statusCode = err.statusCode || err.status || 500;
+      // The AI service is busy or out of quota: not the visitor's fault (see error-handler).
+      const aiBusy = statusCode === 429;
       res.write(`data: ${JSON.stringify({
         type: 'error',
         error: {
           // The status lets the widget pick the right friendly message and next step.
           status: statusCode,
-          code: statusCode >= 500 ? 'STREAM_ERROR' : (err.code || 'STREAM_ERROR'),
-          message: process.env.NODE_ENV === 'production' && statusCode >= 500
-            ? 'An internal server error occurred. Please try again later.'
-            : sanitizeErrorMessage(err)
+          code: aiBusy ? 'AI_BUSY' : (statusCode >= 500 ? 'STREAM_ERROR' : (err.code || 'STREAM_ERROR')),
+          message: aiBusy
+            ? 'The assistant is busy right now. Please try again in a moment.'
+            : process.env.NODE_ENV === 'production' && statusCode >= 500
+              ? 'An internal server error occurred. Please try again later.'
+              : sanitizeErrorMessage(err)
         }
       })}\n\n`);
       res.end();

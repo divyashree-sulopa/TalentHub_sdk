@@ -90,9 +90,10 @@ test('website job search calls the configured API address', async () => {
   assert.match(calls[0].url, /^https:\/\/api\.hirepool\.ai\/api\/v1\/public\/jobs\?/);
   assert.equal(calls[0].headers.Host, undefined);
   _clearPublicJobCache();
+  const before = calls.length;
   await searchPublicHirePoolJobs({ query: 'Java' }, { fetchImpl, env: {} });
-  assert.match(calls[1].url, /^http:\/\/127\.0\.0\.1:8000\/api\/v1\/public\/jobs\?/);
-  assert.equal(calls[1].headers.Host, 'localhost:8000');
+  assert.match(calls[before].url, /^http:\/\/127\.0\.0\.1:8000\/api\/v1\/public\/jobs\?/);
+  assert.equal(calls[before].headers.Host, 'localhost:8000');
 });
 
 test('signup calls the configured API and accepts a configured website origin', async () => {
