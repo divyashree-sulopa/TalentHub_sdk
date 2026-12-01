@@ -1815,35 +1815,82 @@
   fill: currentColor;
 }
 
-.ai-speaking-pill {
+/* The pill under a spoken reply: Speaking (⏸ ■), Resume (■), or Play again. */
+.ai-voice-controls {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 2px;
   margin-top: 6px;
-  padding: 4px 10px;
+  padding: 2px 4px 2px 10px;
   border-radius: 999px;
   border: 1px solid #d9f99d;
   background: #f7fee7;
   color: #3f6212;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ai-voice-controls[data-state="idle"],
+.ai-voice-controls[data-state="paused"] {
+  padding-left: 2px;
+}
+
+.ai-speaking-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 4px;
+}
+
+.ai-voice-btn,
+.ai-voice-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: inherit;
   font: inherit;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  border-radius: 999px;
+  transition: background-color 0.15s ease;
 }
 
-.ai-speaking-pill:hover {
+.ai-voice-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.ai-voice-chip {
+  height: 24px;
+  padding: 0 9px 0 7px;
+}
+
+.ai-voice-btn:hover,
+.ai-voice-chip:hover {
   background: #ecfccb;
 }
 
-.ai-speaking-pill:focus-visible {
+.ai-voice-btn:focus-visible,
+.ai-voice-chip:focus-visible {
   outline: 2px solid var(--ai-primary);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
-.ai-speaking-pill > svg {
-  width: 11px;
-  height: 11px;
+.ai-voice-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.ai-voice-chip svg {
+  width: 14px;
+  height: 14px;
   fill: currentColor;
 }
 

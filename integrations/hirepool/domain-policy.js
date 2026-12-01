@@ -399,6 +399,18 @@ export function classifyHirePoolMessage(message, session = null, options = {}) {
     };
   }
 
+  // "Can you hear me?", "Are you there?", "Hello?" (often the first thing said by voice).
+  const CHECK_IN_PATTERN = /^\s*(?:(?:hi|hello|hey|hii+|helo)\b[\s,.!]*)*(?:(?:can|do|could)\s+(?:you|u)\s+(?:hear|understand)\s+(?:me|my\s+voice|this)|are\s+(?:you|u)\s+(?:there|listening|working|online|available)|is\s+(?:this|it|the\s+(?:mic|microphone|voice))\s+(?:working|on)|(?:mic|microphone|voice)\s+(?:check|test(?:ing)?)|testing(?:\s+(?:testing|one\s+two|1\s*2(?:\s*3)?))?|anyone\s+(?:there|here)|hello\s*\?+|hi\s*\?+)\s*[?.!]*\s*$/i;
+  if (CHECK_IN_PATTERN.test(text)) {
+    return {
+      category: HIREPOOL_DOMAIN_CATEGORIES.HIREPOOL_IN_SCOPE,
+      intent: HIREPOOL_INTENT_CATEGORIES.PLATFORM_INFO,
+      publicTopic: null,
+      reason: 'Visitor checking the assistant can hear or see them',
+      suggestedResponse: "Yes, I can hear you! 👋 How can I help today? Are you looking for a job, hiring for your company, or placing candidates as an agency?"
+    };
+  }
+
   // Conversational Greeting Check
   const GREETING_PATTERN = /^\s*(?:hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening)|hi\s+hirepool|hello\s+hirepool)\b[.!?]*\s*$/i;
   if (GREETING_PATTERN.test(text)) {

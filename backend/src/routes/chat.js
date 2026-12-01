@@ -2240,7 +2240,8 @@ async function evaluateHirePoolTurn({
   if (
     domainClassification.category === HIREPOOL_DOMAIN_CATEGORIES.HIREPOOL_IN_SCOPE &&
     domainClassification.suggestedResponse &&
-    /^\s*(?:hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening)|hi\s+hirepool|hello\s+hirepool)\b[.!?]*\s*$/i.test(message)
+    (/^\s*(?:hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening)|hi\s+hirepool|hello\s+hirepool)\b[.!?]*\s*$/i.test(message) ||
+      domainClassification.reason === 'Visitor checking the assistant can hear or see them')
   ) {
     const text = domainClassification.suggestedResponse;
     const scopeOptions = {

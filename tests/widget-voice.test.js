@@ -136,6 +136,115 @@ test('speaking: English voice, one sentence at a time, and stop cancels it', () 
   assert.equal(ended, 1, 'a stopped reply does not report finishing');
 });
 
+test('speaking can start from any sentence and reports where it is', () => {
+  const { win, spoken } = fakeSpeechWindow();
+  const output = new VoiceOutput(win);
+  const seen = [];
+  output.speak(['One.', 'Two.', 'Three.'], { startAt: 1, onProgress: i => seen.push(i) });
+  assert.equal(spoken[0].text, 'Two.');
+  spoken[0].onend();
+  assert.equal(spoken[1].text, 'Three.');
+  assert.deepEqual(seen, [1, 2]);
+});
+
+function fakeElement() {
+  const el = {
+    children: [], dataset: {}, attributes: {}, listeners: {}, innerHTML: '', className: '',
+    appendChild(child) { this.children.push(child); return child; },
+    setAttribute(k, v) { this.attributes[k] = v; },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    querySelector: () => null,
+    remove() {}
+  };
+  return el;
+}
+
+test('spoken reply pill: pause, resume from the same sentence, then play again', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = { createElement: () => fakeElement() };
+  try {
+    const { win, spoken } = fakeSpeechWindow();
+    const widget = new AssistantWidgetUI({ assistantId: 'hirepool', surface: 'website' }, {}, { get: () => null, set() {} }, { emit() {} });
+    widget.isOpen = true;
+    widget._scrollToBottom = () => {};
+    widget._voiceOutput = new VoiceOutput(win);
+    const row = fakeElement();
+    widget._speakReply(row, 'First sentence. Second sentence. Third sentence.');
+    const pill = row.children[0];
+    const tap = action => pill.listeners.click({ target: { closest: () => ({ dataset: { voice: action } }) } });
+
+    assert.equal(pill.className, 'ai-voice-controls');
+    assert.equal(pill.dataset.state, 'speaking');
+    assert.match(pill.innerHTML, /data-voice="pause"/);
+    assert.match(pill.innerHTML, /data-voice="stop"/);
+    assert.equal(spoken.at(-1).text, 'First sentence.');
+    spoken.at(-1).onend();
+    assert.equal(spoken.at(-1).text, 'Second sentence.');
+
+    tap('pause');
+    assert.equal(pill.dataset.state, 'paused');
+    assert.match(pill.innerHTML, /Resume/);
+    assert.match(pill.innerHTML, /data-voice="stop"/);
+    tap('resume');
+    assert.equal(pill.dataset.state, 'speaking');
+    assert.equal(spoken.at(-1).text, 'Second sentence.', 'resumes where it paused');
+    spoken.at(-1).onend();
+    spoken.at(-1).onend();
+    assert.equal(pill.dataset.state, 'idle');
+    assert.match(pill.innerHTML, /Play again/);
+
+    tap('replay');
+    assert.equal(spoken.at(-1).text, 'First sentence.', 'plays again from the start');
+    tap('stop');
+    assert.equal(pill.dataset.state, 'idle', 'stopping keeps Play again');
+
+    // Typing or a new message stops reading but keeps the replay button.
+    tap('replay');
+    widget._stopSpeaking();
+    assert.equal(pill.dataset.state, 'idle');
+
+    // Stop while paused also ends it.
+    tap('replay');
+    tap('pause');
+    tap('stop');
+    assert.equal(pill.dataset.state, 'idle');
+    assert.match(pill.innerHTML, /Play again/);
+  } finally {
+    globalThis.document = prevDocument;
+  }
+});
+
+test('only one reply speaks at a time', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = { createElement: () => fakeElement() };
+  try {
+    const { win, spoken } = fakeSpeechWindow();
+    const widget = new AssistantWidgetUI({ assistantId: 'hirepool', surface: 'website' }, {}, { get: () => null, set() {} }, { emit() {} });
+    widget.isOpen = true;
+    widget._scrollToBottom = () => {};
+    widget._voiceOutput = new VoiceOutput(win);
+    const first = fakeElement();
+    const second = fakeElement();
+    widget._speakReply(first, 'Old reply.');
+    widget._speakReply(second, 'New reply.');
+    assert.equal(first.children[0].dataset.state, 'idle');
+    assert.equal(second.children[0].dataset.state, 'speaking');
+    assert.equal(spoken.at(-1).text, 'New reply.');
+  } finally {
+    globalThis.document = prevDocument;
+  }
+});
+
+test('"can you hear me" gets a friendly answer, not a refusal', async () => {
+  const { classifyHirePoolMessage } = await import('../integrations/hirepool/domain-policy.js');
+  for (const q of ['hi can you hear me', 'Can you hear me?', 'hello?', 'are you there', 'is this working', 'mic check']) {
+    const r = classifyHirePoolMessage(q);
+    assert.equal(r.category, 'HIREPOOL_IN_SCOPE', q);
+    assert.match(r.suggestedResponse, /^Yes, I can hear you!/, q);
+  }
+  assert.equal(classifyHirePoolMessage('can you hear me tell a joke').category, 'OUT_OF_SCOPE');
+});
+
 test('voice is switched on for the website only', () => {
   const all = JSON.stringify(surfaces);
   assert.ok(all.includes('"voice":{"enabled":true}'));
@@ -222,6 +331,8 @@ test('dashboards never get the mic', () => {
 test('mic look: before Send, red while listening, Speaking pill; still last-rule phone block', () => {
   assert.match(css, /\.ai-mic-btn\.is-listening,\s*\.ai-mic-btn\.is-listening:hover \{\s*background: #ef4444;/);
   assert.match(css, /\.ai-speaking-pill \{/);
+  assert.match(css, /\.ai-voice-controls \{/);
+  assert.match(css, /\.ai-voice-chip \{/);
   assert.match(css, /\.ai-spoken-tag \{/);
   assert.ok(css.lastIndexOf('@media (max-width: 640px)') > css.indexOf('.ai-speaking-pill {'), 'phone layout stays last');
 });

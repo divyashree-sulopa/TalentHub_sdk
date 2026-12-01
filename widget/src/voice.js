@@ -199,9 +199,14 @@ export class VoiceOutput {
     } catch {}
   }
 
-  speak(text, { onEnd } = {}) {
+  /**
+   * Reads text (or ready-made sentences) aloud, one sentence at a time.
+   * `startAt` resumes from a sentence; `onProgress(i)` says which sentence is being read, so a
+   * pause can resume from the same place on every browser (Android's own pause acts like stop).
+   */
+  speak(text, { onEnd, onProgress, startAt = 0 } = {}) {
     const synth = this.win?.speechSynthesis;
-    const chunks = splitForSpeech(text);
+    const chunks = Array.isArray(text) ? text.filter(Boolean) : splitForSpeech(text);
     if (!synth || !chunks.length) {
       onEnd?.();
       return false;
@@ -210,7 +215,7 @@ export class VoiceOutput {
     const run = ++this._run;
     const voice = this._pickVoice();
     this.speaking = true;
-    let index = 0;
+    let index = Math.min(Math.max(0, Math.floor(startAt) || 0), chunks.length);
     const finish = () => {
       if (run !== this._run) return;
       this.speaking = false;
@@ -222,6 +227,7 @@ export class VoiceOutput {
         finish();
         return;
       }
+      onProgress?.(index);
       const utterance = new this.win.SpeechSynthesisUtterance(chunks[index]);
       index += 1;
       utterance.lang = voice?.lang || LANG;

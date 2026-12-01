@@ -11,7 +11,7 @@ import {
 } from './moments.js';
 import { IdleNudgeController, pickIdleNudge } from './idle-nudge.js';
 import { describeAssistantError } from './error-messages.js';
-import { VoiceInput, VoiceOutput, describeVoiceError, isVoiceSupported, textForSpeech } from './voice.js';
+import { VoiceInput, VoiceOutput, describeVoiceError, isVoiceSupported, splitForSpeech, textForSpeech } from './voice.js';
 import {
   formatHirePoolResumeSize,
   HIREPOOL_RESUME_STATES,
@@ -41,6 +41,9 @@ const ICONS = {
   refresh: `<svg viewBox="0 0 24 24"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>`,
   send: `<svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>`,
   stop: `<svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg>`,
+  volume: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`,
   mic: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>`,
   copy: `<svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>`,
   check: `<svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`,
@@ -3622,35 +3625,96 @@ export class AssistantWidgetUI {
     row.appendChild(tag);
   }
 
-  /** Reads a reply aloud, with a small "Speaking" pill under it that stops it when tapped. */
+  /**
+   * Reads a reply aloud. A small pill under it shows Speaking (⏸ pause, ■ stop), then Resume
+   * when paused, and "Play again" once finished. The words are kept in memory only, so replay
+   * works until the page is refreshed or a new chat is started.
+   */
   _speakReply(row, markdown) {
-    if (!this._voiceOutput || !this.isOpen) return;
-    const text = textForSpeech(markdown);
-    if (!text) return;
-    this._stopSpeaking();
-    const pill = document.createElement('button');
-    pill.type = 'button';
-    pill.className = 'ai-speaking-pill';
-    pill.setAttribute('aria-label', 'Stop reading aloud');
-    pill.innerHTML = `<span class="ai-speaking-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Speaking</span>${ICONS.stop}`;
-    pill.addEventListener('click', () => this._stopSpeaking());
-    if (row) {
-      row.appendChild(pill);
-      this._scrollToBottom();
+    if (!this._voiceOutput || !this.isOpen || !row) return;
+    const sentences = splitForSpeech(textForSpeech(markdown));
+    if (!sentences.length) return;
+    const controls = document.createElement('div');
+    controls.className = 'ai-voice-controls';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', 'Read this reply aloud');
+    const entry = { row, sentences, index: 0, state: 'idle', el: controls };
+    controls.addEventListener('click', event => {
+      const button = event.target?.closest?.('button[data-voice]');
+      if (!button) return;
+      const action = button.dataset.voice;
+      if (action === 'pause') this._pauseSpeaking(entry);
+      else if (action === 'stop') this._stopSpeaking();
+      else if (action === 'resume') this._playVoiceEntry(entry, entry.index);
+      else if (action === 'replay') this._playVoiceEntry(entry, 0);
+    });
+    row.appendChild(controls);
+    this._playVoiceEntry(entry, 0);
+    this._scrollToBottom();
+  }
+
+  _renderVoiceControls(entry) {
+    const el = entry.el;
+    if (!el) return;
+    el.dataset.state = entry.state;
+    if (entry.state === 'speaking') {
+      el.innerHTML = `<span class="ai-speaking-pill"><span class="ai-speaking-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Speaking</span></span>`
+        + `<button type="button" class="ai-voice-btn" data-voice="pause" aria-label="Pause reading" title="Pause">${ICONS.pause}</button>`
+        + `<button type="button" class="ai-voice-btn" data-voice="stop" aria-label="Stop reading" title="Stop">${ICONS.stop}</button>`;
+    } else if (entry.state === 'paused') {
+      el.innerHTML = `<button type="button" class="ai-voice-chip" data-voice="resume" aria-label="Resume reading">${ICONS.play}<span>Resume</span></button>`
+        + `<button type="button" class="ai-voice-btn" data-voice="stop" aria-label="Stop reading" title="Stop">${ICONS.stop}</button>`;
+    } else {
+      el.innerHTML = `<button type="button" class="ai-voice-chip" data-voice="replay" aria-label="Play this reply again">${ICONS.volume}<span>Play again</span></button>`;
     }
-    this._speakingPill = pill;
-    this._voiceOutput.speak(text, {
+  }
+
+  /** Reads a reply from a sentence. Only one reply speaks at a time. */
+  _playVoiceEntry(entry, startAt = 0) {
+    if (!this._voiceOutput || !entry) return;
+    if (this._activeVoice && this._activeVoice !== entry) this._setVoiceIdle(this._activeVoice);
+    if (this._pausedVoice && this._pausedVoice !== entry) this._setVoiceIdle(this._pausedVoice);
+    this._pausedVoice = null;
+    this._activeVoice = entry;
+    entry.state = 'speaking';
+    entry.index = startAt;
+    this._renderVoiceControls(entry);
+    this._voiceOutput.speak(entry.sentences, {
+      startAt,
+      onProgress: index => { entry.index = index; },
       onEnd: () => {
-        if (this._speakingPill === pill) this._speakingPill = null;
-        pill.remove();
+        if (this._activeVoice === entry) this._activeVoice = null;
+        this._setVoiceIdle(entry);
       }
     });
   }
 
+  /** Pause: stop now, remember the sentence, and offer Resume. */
+  _pauseSpeaking(entry) {
+    if (!entry || this._activeVoice !== entry) return;
+    this._voiceOutput?.stop();
+    this._activeVoice = null;
+    this._pausedVoice = entry;
+    entry.state = 'paused';
+    this._renderVoiceControls(entry);
+  }
+
+  _setVoiceIdle(entry) {
+    if (!entry) return;
+    entry.state = 'idle';
+    entry.index = 0;
+    if (this._pausedVoice === entry) this._pausedVoice = null;
+    this._renderVoiceControls(entry);
+  }
+
+  /** Stops whatever is being read; that reply keeps its "Play again" button. */
   _stopSpeaking() {
     this._voiceOutput?.stop();
-    this._speakingPill?.remove();
-    this._speakingPill = null;
+    const active = this._activeVoice;
+    this._activeVoice = null;
+    if (active) this._setVoiceIdle(active);
+    // Stop also ends a paused reply (it then offers "Play again").
+    if (this._pausedVoice) this._setVoiceIdle(this._pausedVoice);
   }
 
   /** Closing, a new chat or unmounting: stop listening and speaking. */
