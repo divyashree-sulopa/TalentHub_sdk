@@ -12,6 +12,7 @@ import {
 import { IdleNudgeController, pickIdleNudge } from './idle-nudge.js';
 import { describeAssistantError } from './error-messages.js';
 import { VoiceInput, VoiceOutput, describeVoiceError, isVoiceSupported, splitForSpeech, textForSpeech } from './voice.js';
+import { attachLauncherDrag } from './launcher-drag.js';
 import {
   formatHirePoolResumeSize,
   HIREPOOL_RESUME_STATES,
@@ -178,6 +179,8 @@ export class AssistantWidgetUI {
    * Unmount widget and clean up DOM
    */
   unmount() {
+    this._launcherDrag?.detach();
+    this._launcherDrag = null;
     if (this._authMessageHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('message', this._authMessageHandler);
       this._authMessageHandler = null;
@@ -395,7 +398,10 @@ export class AssistantWidgetUI {
 
   _attachEvents() {
     // Toggle Launcher
+    // Phones: the launcher can be dragged out of the way; the tap that ends a drag doesn't open the chat.
+    this._launcherDrag = attachLauncherDrag({ container: this.container, button: this.launcherBtn });
     this.launcherBtn.addEventListener('click', () => {
+      if (this._launcherDrag?.consumeDrag()) return;
       this.toggle();
     });
 

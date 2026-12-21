@@ -3238,6 +3238,73 @@
     width: 30px;
     height: 30px;
   }
+
+  /* Drag the launcher out of the way: a finger on it moves the button, not the page. */
+  .ai-launcher-btn {
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Moved by the visitor: it sits where it was dropped, snapped to a side, always on screen. */
+  .ai-widget-container.ai-moved {
+    right: auto;
+    bottom: auto;
+    left: var(--ai-drag-left, calc(100vw - 72px - env(safe-area-inset-right, 0px)));
+    top: clamp(
+      calc(env(safe-area-inset-top, 0px) + 12px),
+      var(--ai-drag-top, 0px),
+      calc(100vh - 68px - env(safe-area-inset-bottom, 0px))
+    );
+    top: clamp(
+      calc(env(safe-area-inset-top, 0px) + 12px),
+      var(--ai-drag-top, 0px),
+      calc(100dvh - 68px - env(safe-area-inset-bottom, 0px))
+    );
+  }
+
+  .ai-widget-container.ai-moved.ai-dock-left {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+  }
+
+  .ai-widget-container.ai-moved.ai-dock-right {
+    left: calc(100vw - 72px - env(safe-area-inset-right, 0px));
+  }
+
+  .ai-widget-container.is-dragging .ai-launcher-btn {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ai-primary) 22%, transparent), 0 12px 28px rgba(0, 0, 0, 0.45);
+    transition: none;
+    cursor: grabbing;
+  }
+
+  .ai-widget-container.is-dragging .ai-teaser {
+    display: none;
+  }
+
+  .ai-widget-container.is-snapping {
+    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), top 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Greeting bubbles follow the launcher: on the left side, or below it near the top. */
+  .ai-widget-container.ai-moved.ai-dock-left .ai-teaser {
+    right: auto;
+    left: 0;
+    border-radius: 14px 14px 14px 4px;
+  }
+
+  .ai-widget-container.ai-moved.ai-dock-top .ai-teaser {
+    bottom: auto;
+    top: 70px;
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: reduce) {
+  .ai-widget-container.is-snapping {
+    transition: none;
+  }
 }
 
 @keyframes ai-backdrop-in {
